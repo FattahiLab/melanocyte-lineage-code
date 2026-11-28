@@ -1,0 +1,61 @@
+---
+title: "Pipeline 04 | CellChat ligand-receptor analysis"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+CellChat run independently on each dataset.
+
+```{r CellChat Pipeline}
+library(CellChat)
+datasets <- c("D6_all", "indir_D15_cr", "indir_D22_cr", "indir_D30_cr")
+cluster.levels <- c("Cell.Type", "Subtype", "Subtype", "Subtype")
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  Idents(seur_obj) <- cluster.levels[i]
+  data.input <- GetAssayData(seur_obj, assay = "alra", slot = "data") # normalized data matrix
+  full.meta <- seur_obj@meta.data
+
+  cellchat_obj <- createCellChat(object = data.input, meta = full.meta, group.by = cluster.levels[i])
+
+  CellChatDB <- CellChatDB.human # use CellChatDB.mouse if running on mouse data
+
+  # use a subset of CellChatDB for cell-cell communication analysis
+  #CellChatDB.use <- subsetDB(CellChatDB, search = "Secreted Signaling") # use Secreted Signaling
+  # use all CellChatDB for cell-cell communication analysis
+  CellChatDB.use <- CellChatDB # simply use the default CellChatDB
+
+  # set the used database in the object
+  cellchat_obj@DB <- CellChatDB.use
+
+  # subset the expression data of signaling genes for saving computation cost
+  cellchat_obj <- subsetData(cellchat_obj) # This step is necessary even if using the whole database
+  future::plan("multiprocess", workers = 4) # do parallel
+  #> Warning: [ONE-TIME WARNING] Forked processing ('multicore') is disabled
+  #> in future (>= 1.13.0) when running R from RStudio, because it is
+  #> considered unstable. Because of this, plan("multicore") will fall
+  #> back to plan("sequential"), and plan("multiprocess") will fall back to
+  #> plan("multisession") - not plan("multicore") as in the past. For more details,
+  #> how to control forked processing or not, and how to silence this warning in
+  #> future R sessions, see ?future::supportsMulticore
+  cellchat_obj <- identifyOverExpressedGenes(cellchat_obj)
+  cellchat_obj <- identifyOverExpressedInteractions(cellchat_obj)
+  # project gene expression data onto PPI network (optional)
+  cellchat_obj <- projectData(cellchat_obj, PPI.human)
+
+
+  cellchat_obj <- computeCommunProb(cellchat_obj)
+  # Filter out the cell-cell communication if there are only few number of cells in certain cell groups
+  cellchat_obj <- filterCommunication(cellchat_obj, min.cells = 10)
+
+  cellchat_obj <- computeCommunProbPathway(cellchat_obj)
+  D6_df.net <- subsetCommunication(cellchat_obj)
+  cellchat_obj <- aggregateNet(cellchat_obj)
+  saveRDS(cellchat_obj, file = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/", datasets[i], "_cellchat.RDS"))
+}
+```
+

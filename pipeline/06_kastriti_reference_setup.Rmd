@@ -1,0 +1,60 @@
+---
+title: "Pipeline 06 | Kastriti et al. reference setup"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+Loads GSE201257 and assembles the `adameyko.sub` reference object used by
+Figures S1I, S4I and S8.
+
+## Load and assemble the reference
+
+```{r Kastriti reference setup}
+outputDir <- "/Users/fattahilab/Desktop/Manuscript Figures"
+sc <- import("scanpy")
+adata <- sc$read_h5ad("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/GSE201257_adata_processed.h5ad")
+
+ademayko <- LoadH5Seurat("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/GSE201257_adata_QC_filtered.h5seurat")
+adameyko.meta <- adata$obs
+cells.to.keep <- rownames(adameyko.meta)
+adameyko.sub <- subset(ademayko, cells = cells.to.keep)
+
+adameyko.sub <- AddMetaData(adameyko.sub,  adata$obs)
+adameyko.sub <- NormalizeData(adameyko.sub)
+
+embedding <- adata$obsm["X_umap"]
+rownames(embedding) <- adata$obs_names$to_list()
+colnames(embedding) <- c("umap_1", "umap_2")
+adameyko.sub[["umap"]] <- CreateDimReducObject(embedding, key = "umap_")
+DimPlot(adameyko.sub, reduction = "umap", group.by = "leiden", label = T) + theme(legend.position = "none")
+FeaturePlot(adameyko.sub, features = "Mal", order = T, pt.size = 2)
+
+Idents(adameyko.sub) <- "leiden"
+cluster_levels <- c(2,6,7,9,3,4,11,14,19,1,17,12,10,22,0,21,5,28,18,29,20,16,26,8,15,24,27,13,23,25)
+adameyko.sub@meta.data$leiden <- factor(x = Idents(adameyko.sub), levels = cluster_levels)
+
+Idents(adameyko.sub) <- "leiden"
+cluster_levels <- c(2,6,7,9,3,4,11,14,19,1,17,12,10,22,0,21,5,28,18,29,20,16,26,8,15,24,27,13,23,25)
+new.cluster.ids <- c( "Cranial NCC", "Trunk NCC", "Trunk NCC", "Trunk NCC", "Hub", "Hub", "Hub", "Hub", "Hub", "Mesenchyme", "Mesenchyme", "Sensory Neuron", "Sensory Neuron", "Sensory Neuron", "Sympathetic Neuron", "Sympathetic Neuron", "ChC", "ChC", "Enteric Glia", "Enteric Neuron", "Enteric Neuron", "Satellite Glia", "Schwann Cell", "Schwann Cell", "Schwann Cell", "Schwann Cell", "Schwann Cell", "Endoneurial Fibroblast", "Endoneurial Fibroblast", "Melanocyte")
+Idents(adameyko.sub) <- plyr::mapvalues(x = Idents(adameyko.sub), from = cluster_levels, to = new.cluster.ids)
+adameyko.sub$Cell.Types <- Idents(adameyko.sub)
+Idents(adameyko.sub) <- "Cell.Types"
+
+oTab = utils_loadObject("/Volumes/Ryan_EHD/UCSF/Faranak_Lab/Analysis Tools/human_mouse_genes_Jul_24_2018.rda")
+oTab <- as.data.frame(as.matrix(oTab[,1:2]))
+oTab[nrow(oTab) + 1,] = c("SOX8", "Sox8")
+
+adameyko.sub <- NormalizeData(adameyko.sub)
+S4NCC2.markers<-FindMarkers(indir_D30_cr, ident.1 = "S4 NCC2", assay = "RNA")
+S4NCC2.markers$human <- rownames(S4NCC2.markers)
+S4NCC2.markers.homologues <- merge(S4NCC2.markers, oTab, by = "human")
+S4NCC2.markers.homologues <- S4NCC2.markers.homologues[order(S4NCC2.markers.homologues$p_val_adj, decreasing = F),]
+adameyko.sub <- AddModuleScore(adameyko.sub, features = list(S4NCC2.markers.homologues$mouse[1:100]), name = "S4NCC2.markers.score")
+FeaturePlot(adameyko.sub, features = "S4NCC2.markers.score1", pt.size = 1, order = TRUE)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+ggtitle("S4 NCC2 Score")+theme(plot.title = element_text(hjust = .5, face = "bold", size = 25), legend.position = "top", legend.text = element_text(size = 10, angle = 90, hjust = 1))
+ggsave(paste0(outputDir, "/adameyko.S4NCC2.Score.jpeg"), width = 4, height = 5, dpi = 320)
+```
+

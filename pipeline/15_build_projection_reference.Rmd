@@ -1,0 +1,145 @@
+---
+title: "02b | Assemble the projection reference (Seurat object)"
+output:
+  html_document:
+    toc: true
+    code_folding: show
+---
+
+Collects everything that query projection needs from notebook 01
+(integration) and notebook 02 (tree, pseudotime, embeddings) into one Seurat
+object. It only reads files, so it doesn't depend on any live session.
+
+**What goes in, and why**
+
+| Stored | Where | Used for |
+|---|---|---|
+| raw counts, all reference cells | RNA assay `counts` | pagoda2 / conos (shared mode), reference-variance PCA, bulk correlation |
+| log-normalised data | RNA assay `data` | reference-variance mode, bulk correlation |
+| `lineage_state`, `Subtype`, `original_label`, `sample`, `protocol`, `day` | meta.data | labels to propagate; `sample` defines the reference panels |
+| `S.Score`, `G2M.Score`, `Phase` | meta.data | picks the cycling genes to drop for bulk (as in the Hub paper) |
+| `in_lineage_tree` | meta.data | which cells have tree coordinates. Off-target cells (and glial_progenitor / mature_SC, since 02 ran with KEEP_GLIAL = FALSE) stay in the graph, so query cells resembling them aren't forced onto the tree |
+| `t`, `seg`, `milestones`, `on_T1_path`, `on_T2_path` | meta.data (NA off-tree) | pseudotime and branch propagated to the query |
+| `fa` (FA 2D), `fa3d` (if computed), `dcs` (scaled DC1/DC2, tree space), `dc` (all raw DCs) | reductions (NA off-tree) | projection targets |
+| `scANVI_v2`, `scVI_v2`, `harmony_v2` + UMAPs | reductions (from 01) | kept for plotting / a future scArches route |
+| tree nodes and edges (in `dcs` coordinates), tips, root | `Misc(ref, "lineage_tree")` | drawing the tree under projected cells |
+| DC eigenvalues and selection | `Misc(ref, "diffusion")` | record of the space |
+| projection defaults | `Misc(ref, "projection")` | defaults for the projection wrapper |
+
+```{r setup}
+library(reticulate); library(Seurat); library(Matrix); library(ggplot2); library(patchwork)
+PY_PATH <- "/sadra/fattahilab/ryan/mtools/miniconda3/envs/mel_ref/bin/python"
+use_python(PY_PATH, required = TRUE)
+
+INTEG_DIR     <- "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/integration_S5"
+REF_RDS_IN    <- file.path(INTEG_DIR, "hPSC_melanocyte_reference_seurat.rds")    # from 01
+LINEAGE_H5AD  <- file.path(INTEG_DIR, "trajectory", "lineage_tree.h5ad")        # from 02 (paths chunk; 02 writes to IN_DIR/trajectory)
+REF_RDS_OUT   <- file.path(INTEG_DIR, "hPSC_melanocyte_projection_reference.rds")
+stopifnot(file.exists(REF_RDS_IN), file.exists(LINEAGE_H5AD))
+```
+
+# 1. Pull tree, pseudotime and embeddings from notebook 02
+
+```{python read_lineage}
+import numpy as np, pandas as pd, scanpy as sc
+lin = sc.read_h5ad(r.LINEAGE_H5AD)
+lin_cells = list(lin.obs_names)
+
+obs_cols = [c for c in ["t", "seg", "milestones", "on_T1_path", "on_T2_path"] if c in lin.obs]
+lin_obs = lin.obs[obs_cols].copy()
+for c in lin_obs.columns:
+    if lin_obs[c].dtype.name in ("category", "object"):
+        lin_obs[c] = lin_obs[c].astype(str)
+lin_obs["t"] = lin_obs["t"].astype(float) if "t" in lin_obs else np.nan
+
+emb = {}
+if "X_draw_graph_fa" in lin.obsm: emb["fa"]   = np.asarray(lin.obsm["X_draw_graph_fa"], dtype=float)
+if "X_fa3d"          in lin.obsm: emb["fa3d"] = np.asarray(lin.obsm["X_fa3d"], dtype=float)
+if "X_dc12"          in lin.obsm: emb["dcs"]  = np.asarray(lin.obsm["X_dc12"], dtype=float)
+if "X_diffmap"       in lin.obsm: emb["dc"]   = np.asarray(lin.obsm["X_diffmap"], dtype=float)[:, 1:]   # drop trivial DC0
+print("obs:", obs_cols); print("embeddings:", {k: v.shape for k, v in emb.items()})
+missing = [k for k in ["fa", "dcs"] if k not in emb]
+if missing:
+    print("WARNING: missing", missing, "- re-save lin from notebook 02 after dc_select/fa3d, then rerun.")
+
+evals = np.asarray(lin.uns.get("diffmap_evals", []), dtype=float)[1:].tolist()
+dc_sel = {k: str(v) for k, v in dict(lin.uns.get("dc_selection", {})).items()}
+
+g = lin.uns["graph"]
+F = np.asarray(g["F"]).T                                   # nodes x dims, in the dcs space
+B = g["B"]; B = np.asarray(B.todense()) if hasattr(B, "todense") else np.asarray(B)
+ii, jj = np.nonzero(np.triu(B))
+tree_nodes = pd.DataFrame({"node": np.arange(F.shape[0]), "DC1": F[:, 0], "DC2": F[:, 1]})
+tree_edges = pd.DataFrame({"from": ii.astype(int), "to": jj.astype(int)})
+tree_tips  = [int(x) for x in g["tips"]]
+tree_forks = [int(x) for x in g["forks"]]
+tree_root  = int(g["root"]) if "root" in g else None
+tree_ms    = {str(k): int(v) for k, v in dict(g.get("milestones", {})).items()}
+```
+
+# 2. Add them to the Seurat reference from notebook 01
+
+```{r assemble}
+ref <- readRDS(REF_RDS_IN)
+lin_cells <- unlist(py$lin_cells)
+stopifnot(all(lin_cells %in% colnames(ref)))
+ref$in_lineage_tree <- colnames(ref) %in% lin_cells
+cat(sum(ref$in_lineage_tree), "of", ncol(ref), "reference cells are on the tree\n")
+
+# tree metadata (NA for off-tree cells)
+lo <- py$lin_obs; rownames(lo) <- lin_cells
+md <- lo[match(colnames(ref), lin_cells), , drop = FALSE]; rownames(md) <- colnames(ref)
+for (cc in c("on_T1_path", "on_T2_path")) if (cc %in% names(md)) md[[cc]] <- as.logical(md[[cc]])
+ref <- AddMetaData(ref, md)
+
+# reductions on tree cells (NA rows for off-tree cells)
+add_tree_reduction <- function(obj, mat, name, key) {
+  full <- matrix(NA_real_, ncol(obj), ncol(mat),
+                 dimnames = list(colnames(obj), paste0(key, seq_len(ncol(mat)))))
+  full[lin_cells, ] <- mat
+  obj[[name]] <- CreateDimReducObject(full, key = key, assay = DefaultAssay(obj))
+  obj
+}
+keys <- c(fa = "fa_", fa3d = "fathreed_", dcs = "dcs_", dc = "dc_")
+for (e in names(py$emb)) ref <- add_tree_reduction(ref, py$emb[[e]], e, keys[[e]])
+
+# checks for what projection needs from 01
+need_meta <- c("lineage_state", "sample", "protocol", "day", "S.Score", "G2M.Score")
+cat("missing meta columns:", paste(setdiff(need_meta, colnames(ref@meta.data)), collapse = ", "), "\n")
+cnt <- tryCatch(LayerData(ref, layer = "counts"), error = function(e) GetAssayData(ref, slot = "counts"))
+cat("counts are integers:", all(cnt@x[seq_len(min(1e5, length(cnt@x)))] %% 1 == 0), "\n")
+
+Misc(ref, slot = "lineage_tree") <- list(
+  nodes = py$tree_nodes, edges = py$tree_edges, tips = unlist(py$tree_tips),
+  forks = unlist(py$tree_forks), root = py$tree_root, milestones = unlist(py$tree_ms),
+  space = "dcs", note = "node indices are 0-based (scFates); coordinates are in the dcs reduction")
+Misc(ref, slot = "diffusion") <- list(eigenvalues = unlist(py$evals), dc_selection = py$dc_sel)
+Misc(ref, slot = "projection") <- list(
+  lineage_flag       = "in_lineage_tree",
+  batch_col          = "sample",
+  categorical_labels = intersect(c("lineage_state", "seg", "milestones", "on_T1_path", "on_T2_path"),
+                                 colnames(ref@meta.data)),
+  numeric_labels     = intersect(c("t", "day"), colnames(ref@meta.data)),
+  embeddings         = intersect(c("fa", "dcs", "fa3d"), Reductions(ref)),
+  built              = as.character(Sys.time()))
+str(Misc(ref, "projection"))
+```
+
+# 3. Quick check: tree cells in each projection space
+
+```{r check_plots, fig.width=14, fig.height=6}
+tc <- WhichCells(ref, expression = in_lineage_tree)
+p1 <- DimPlot(ref, reduction = "fa", cells = tc, group.by = "lineage_state") + ggtitle("FA")
+tr <- Misc(ref, "lineage_tree")
+seg <- data.frame(x = tr$nodes$DC1[tr$edges$from + 1], y = tr$nodes$DC2[tr$edges$from + 1],
+                  xend = tr$nodes$DC1[tr$edges$to + 1], yend = tr$nodes$DC2[tr$edges$to + 1])
+p2 <- DimPlot(ref, reduction = "dcs", cells = tc, group.by = "lineage_state") +
+  geom_segment(data = seg, aes(x = x, y = y, xend = xend, yend = yend), inherit.aes = FALSE) +
+  coord_equal() + ggtitle("DC1/DC2 (tree space)")
+p1 + p2
+```
+
+```{r save}
+saveRDS(ref, REF_RDS_OUT)
+cat("saved:", REF_RDS_OUT, "\n")
+```

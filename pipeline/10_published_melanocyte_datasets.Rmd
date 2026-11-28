@@ -1,0 +1,924 @@
+---
+title: "Pipeline 10 | Published primary human melanocyte datasets"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+Per-study processing of the eight published datasets, label harmonization and
+integration.
+
+## Belote et al
+
+```{r Belote et al}
+# object creation and metadata formatting 
+Belote.counts <- read.csv("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Belote/GSE151091_raw_matrix.csv.gz")
+rownames(Belote.counts) <- Belote.counts$X
+Belote.counts <- Belote.counts[, 2:length(Belote.counts)]
+Belote.all <- CreateSeuratObject(Belote.counts, min.cells = 3, min.features = 500)
+samples <- colnames(Belote.all)
+samples <- substr(samples,1,nchar(samples)-11)
+samples <- gsub('_', "", samples)
+Belote.all$Samples <- samples
+
+Idents(Belote.all) <- "Samples"
+cluster_levels <- levels(Belote.all)
+new.cluster.ids <- c("Adult", "Fetal", "Neo","Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Neo", "Adult", "Adult", "Adult", "Adult", "Fetal", "Fetal", "Fetal", "Fetal", "Fetal", "Adult")
+Idents(Belote.all) <- plyr::mapvalues(x = Idents(Belote.all), from = cluster_levels, to = new.cluster.ids)
+Belote.all$Stage <- Idents(Belote.all)
+
+Idents(Belote.all) <- "Samples"
+cluster_levels <- levels(Belote.all)
+new.cluster.ids <- c("Adult", "12wk", "Neo","Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Neo", "Adult", "Adult", "Adult", "Adult", "18wk", "12wk", "10wk", "16wk", "9.5wk", "Adult")
+Idents(Belote.all) <- plyr::mapvalues(x = Idents(Belote.all), from = cluster_levels, to = new.cluster.ids)
+Belote.all$Age <- Idents(Belote.all)
+
+Idents(Belote.all) <- "Samples"
+cluster_levels <- levels(Belote.all)
+new.cluster.ids <- c("LM", "NA", "LM","L", "LM", "M", "M", "L", "LM", "L", "M", "LM", "LM", "L", "LM", "M", "NA", "NA", "NA", "NA", "NA", "M")
+Idents(Belote.all) <- plyr::mapvalues(x = Idents(Belote.all), from = cluster_levels, to = new.cluster.ids)
+Belote.all$SkinTone <- Idents(Belote.all)
+
+Idents(Belote.all) <- "Samples"
+cluster_levels <- c("A1015LM", "X12WKM01", "FS043LM", "A1011L", "A1020LM", "A1033M", "A1022M", "A1014L", "A1038LM", "A1026L", "A1021M", "FS030LM", "A1016LM", "A1025L", "A1017LM", "A1012M", "X18WKM06", "X12WK05", "X10WK03", "X16WKM04", "X9.5WK02", "A1046M")
+new.cluster.ids <- c("A1015LM", "12WKM01", "FS043LM", "A1011L", "A1020LM", "A1033M", "A1022M", "A1014L", "A1038LM", "A1026L", "A1021M", "FS030LM", "A1016LM", "A1025L", "A1017LM", "A1012M", "18WKM06", "12WK05", "10WK03", "16WKM04", "9.5WK02", "A1046M")
+Idents(Belote.all) <- plyr::mapvalues(x = Idents(Belote.all), from = cluster_levels, to = new.cluster.ids)
+Belote.all$Samples <- Idents(Belote.all)
+Idents(Belote.all) <- "Samples"
+cluster_levels <- c("9.5WK02", "10WK03", "12WKM01", "12WK05", "16WKM04", "18WKM06", "FS030LM", "FS043LM", "A1021M", "A1038LM", "A1012M", "A1022M", "A1015LM", "A1025L", "A1016LM", "A1020LM", "A1033M", "A1011L", "A1026L", "A1014L", "A1046M", "A1017LM")
+Belote.all@meta.data$Samples <- factor(x = Idents(Belote.all), levels = cluster_levels)
+
+Idents(Belote.all) <- "Samples"
+cluster_levels <- c("9.5WK02", "10WK03", "12WKM01", "12WK05", "16WKM04", "18WKM06", "FS030LM", "FS043LM", "A1021M", "A1038LM", "A1012M", "A1022M", "A1015LM", "A1025L", "A1016LM", "A1020LM", "A1033M", "A1011L", "A1026L", "A1014L", "A1046M", "A1017LM")
+new.cluster.ids <- c("9.5WK02", "10WK03", "12WK01", "12WK05", "16WK04", "18WK06", "FS030", "FS043", "A1021", "A1038", "A1012", "A1022", "A1015", "A1025", "A1016", "A1020", "A1033", "A1011", "A1026", "A1014", "A1046", "A1017")
+Idents(Belote.all) <- plyr::mapvalues(x = Idents(Belote.all), from = cluster_levels, to = new.cluster.ids)
+Belote.all$Sample <- Idents(Belote.all)
+
+#QC and Clustering
+Idents(Belote.all) <- "orig.ident"
+mt.genes <- rownames(Belote.all)[grep("^MT-", rownames(Belote.all))]
+Belote.all <- PercentageFeatureSet(Belote.all, features = mt.genes, col.name = "percent.mt")
+rb.genes <- rownames(Belote.all)[grep("^RP[SL]",rownames(Belote.all))]
+Belote.all <- PercentageFeatureSet(Belote.all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(Belote.all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+Belote.all$novelty.score <- novelty$Score
+Belote.all$orig.ident <- "SeuratProject"
+Idents(Belote.all) <- "orig.ident"
+VlnPlot(Belote.all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(Belote.all, features = c("percent.mt", "percent.ribo", "novelty.score"), ncol = 3)
+VlnPlot(Belote.all, features = "nFeature_RNA") + geom_hline(yintercept = 500)
+VlnPlot(Belote.all, features = "nCount_RNA") + geom_hline(yintercept = 7500)
+FeatureScatter(Belote.all, feature1 = "nCount_RNA", feature2 = "percent.mt")
+FeatureScatter(Belote.all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+FeatureScatter(Belote.all, feature1 = "nFeature_RNA", feature2 = "percent.mt")
+Belote.all <- subset(Belote.all, subset = nFeature_RNA > 500 & nFeature_RNA < 7500 & nCount_RNA > 50000)
+
+Belote.all <- NormalizeData(Belote.all)
+Belote.all <- FindVariableFeatures(Belote.all)
+s.genes <- cc.genes$s.genes
+g2m.genes <- cc.genes$g2m.genes
+Belote.all <- CellCycleScoring(Belote.all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Belote.all <- ScaleData(Belote.all)
+Belote.all <- RunPCA(Belote.all)
+ElbowPlot(Belote.all, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(Belote.all@reductions[["pca"]]@stdev[Belote.all@reductions[["pca"]]@stdev > 2])
+Belote.all <- RunUMAP(Belote.all, reduction = "pca", dims = 1:num.pcs)
+Belote.all <- FindNeighbors(Belote.all, dims = 1:num.pcs)
+Belote.all <- FindClusters(Belote.all, resolution = .1)
+DimPlot(Belote.all, reduction = "pca", label = TRUE) + theme(legend.position = "none")
+DimPlot(Belote.all, reduction = "umap", label = TRUE) + theme(legend.position = "none")
+DimPlot(Belote.all, reduction = "umap", label = TRUE, group.by = "Cell.Type")
+cluster_levels <- c(0,1,2,3,4,5,6,7,8,9,10)
+new.cluster.ids <- c("Melanocyte", "Melanocyte", "Keratinocyte", "Melanocyte", "Eccrine", "Keratinocyte", "Immune", "Low Quality", "Eccrine", "Immune", "Keratinocyte")
+Idents(Belote.all) <- plyr::mapvalues(x = Idents(Belote.all), from = cluster_levels, to = new.cluster.ids)
+Belote.all$Cell.Type <- Idents(Belote.all)
+
+#Subsetting melanocytes
+Idents(Belote.all) <- "Cell.Type"
+Belote.mel <- subset(Belote.all, idents = "Melanocyte")
+Belote.mel <- NormalizeData(Belote.mel)
+Belote.mel <- FindVariableFeatures(Belote.mel)
+Belote.mel <- ScaleData(Belote.mel)
+Belote.mel <- RunPCA(Belote.mel)
+ElbowPlot(Belote.mel, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(Belote.mel@reductions[["pca"]]@stdev[Belote.mel@reductions[["pca"]]@stdev > 2])
+Belote.mel <- RunUMAP(Belote.mel, reduction = "pca", dims = 1:num.pcs)
+Belote.mel <- FindNeighbors(Belote.mel, dims = 1:num.pcs)
+Belote.mel <- FindClusters(Belote.mel, resolution = .5)
+DimPlot(Belote.mel, reduction = "pca", label = TRUE) + theme(legend.position = "none")
+DimPlot(Belote.mel, reduction = "umap", label = TRUE) + theme(legend.position = "none")
+
+save(Belote.all, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Belote/Belote.all.RData")
+save(Belote.mel, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Belote/Belote.mel.RData")
+```
+
+## Lyko et al
+
+```{r Lyko et al}
+# object creation and metadata formatting 
+lyko <- readRDS("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Lyko/raw/GSE130973_seurat_analysis_lyko.rds")
+lyko.meta <- lyko@meta.data[,c(4,6:8)]
+lyko.counts <- lyko@assays$RNA@counts
+Lyko.all <- CreateSeuratObject(lyko.counts, meta.data = lyko.meta, min.cells = 3, min.features = 250)
+
+#QC and Clustering
+mt.genes <- rownames(Lyko.all)[grep("^MT-", rownames(Lyko.all))]
+Lyko.all <- PercentageFeatureSet(Lyko.all, features = mt.genes, col.name = "percent.mt")
+rb.genes <- rownames(Lyko.all)[grep("^RP[SL]",rownames(Lyko.all))]
+Lyko.all <- PercentageFeatureSet(Lyko.all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(Lyko.all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+Lyko.all$novelty.score <- novelty$Score
+Idents(Lyko.all) <- "orig.ident"
+VlnPlot(Lyko.all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(Lyko.all, features = c("percent.mt", "percent.ribo"), ncol = 3)
+VlnPlot(Lyko.all, features = "nFeature_RNA") + geom_hline(yintercept = 200)
+VlnPlot(Lyko.all, features = "nFeature_RNA") + geom_hline(yintercept = 6500)
+FeatureScatter(Lyko.all, feature1 = "nCount_RNA", feature2 = "percent.mt")
+FeatureScatter(Lyko.all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+FeatureScatter(Lyko.all, feature1 = "nFeature_RNA", feature2 = "percent.mt")
+
+Lyko.all <- NormalizeData(Lyko.all, verbose = FALSE)
+lyko.all <- FindVariableFeatures(lyko.all, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+lyko.all <- CellCycleScoring(lyko.all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+lyko.all <- RunFastMNN(object.list = SplitObject(lyko.all, split.by = "subj"))
+lyko.all <- RunUMAP(lyko.all, reduction = "mnn", dims = 1:30)
+lyko.all <- FindNeighbors(lyko.all, dims = 1:30, reduction = "mnn")
+lyko.all <- FindClusters(lyko.all, resolution = .1)
+DimPlot(lyko.all, reduction = "umap", label = TRUE)
+DimPlot(lyko.all, reduction = "umap", group.by = "integrated_snn_res.0.4", label = TRUE)
+DimPlot(lyko.all, reduction = "umap", group.by = "integrated_snn_res.0.4", pt.size = 1) +theme_void()+theme(legend.text = element_text(size = 20), title = element_blank())
+
+#Subsetting melanocytes
+Idents(lLyko.all) <- "integrated_snn_res.0.4"
+Lyko.mel <- subset(lyko.all, idents = 14)
+Lyko.mel <- NormalizeData(Lyko.mel, verbose = FALSE)
+Lyko.mel <- FindVariableFeatures(Lyko.mel, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Lyko.mel <- CellCycleScoring(Lyko.mel, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Lyko.mel <- RunFastMNN(object.list = SplitObject(Lyko.mel, split.by = "subj"))
+Lyko.mel <- RunUMAP(Lyko.mel, reduction = "mnn", dims = 1:30)
+Lyko.mel <- FindNeighbors(Lyko.mel, dims = 1:30, reduction = "mnn")
+Lyko.mel <- FindClusters(Lyko.mel, resolution = .1)
+DimPlot(Lyko.mel, reduction = "umap", label = TRUE)
+DimPlot(Lyko.mel, reduction = "umap", group.by = "subj", label = FALSE)
+DimPlot(Lyko.mel, reduction = "umap", group.by = "age", pt.size = 4) +theme_void()+theme(legend.text = element_text(size = 20), title = element_blank())
+
+save(Lyko.all, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Lyko/Processed/lyko.all.RData")
+save(Lyko.mel, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Lyko/Processed/lyko.mel.RData")
+```
+
+## Haniffa et al Adult
+
+```{r Haniffa et al Adult}
+# object creation and metadata formatting 
+Convert("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Haniffa/submission.h5ad", dest = "h5seurat", overwrite = TRUE)
+Haniffa <- LoadH5Seurat("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Haniffa/submission.h5seurat")
+Idents(Haniffa) <- "final_clustering"
+table(Idents(Haniffa))
+Haniffa.meta <- Haniffa@meta.data
+Haniffa.counts <- Haniffa@assays$RNA@counts
+Haniffa.all <- CreateSeuratObject(Haniffa.counts, meta.data = Haniffa.meta, min.cells = 3, min.features = 250)
+
+#QC and Clustering
+mt.genes <- rownames(Haniffa.all)[grep("^MT-", rownames(Haniffa.all))]
+Haniffa.all <- PercentageFeatureSet(Haniffa.all, features = mt.genes, col.name = "percent.mt")
+rb.genes <- rownames(Haniffa.all)[grep("^RP[SL]",rownames(Haniffa.all))]
+Haniffa.all <- PercentageFeatureSet(Haniffa.all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(Haniffa.all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+Haniffa.all$novelty.score <- novelty$Score
+Idents(Haniffa.all) <- "orig.ident"
+VlnPlot(Haniffa.all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(Haniffa.all, features = c("percent.mt", "percent.ribo"), ncol = 3)
+VlnPlot(Haniffa.all, features = "nFeature_RNA") + geom_hline(yintercept = 200)
+VlnPlot(Haniffa.all, features = "nFeature_RNA") + geom_hline(yintercept = 6500)
+FeatureScatter(Haniffa.all, feature1 = "nCount_RNA", feature2 = "percent.mt")
+FeatureScatter(Haniffa.all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+FeatureScatter(Haniffa.all, feature1 = "nFeature_RNA", feature2 = "percent.mt")
+
+Haniffa.all <- NormalizeData(Haniffa.all, verbose = FALSE)
+Haniffa.all <- FindVariableFeatures(Haniffa.all, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Haniffa.all <- CellCycleScoring(Haniffa.all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Haniffa.all <- RunFastMNN(object.list = SplitObject(Haniffa.all, split.by = "donor_id"))
+Haniffa.all <- RunUMAP(Haniffa.all, reduction = "mnn", dims = 1:30)
+Haniffa.all <- FindNeighbors(Haniffa.all, dims = 1:30, reduction = "mnn")
+Haniffa.all <- FindClusters(Haniffa.all, resolution = .2)
+DimPlot(Haniffa.all, reduction = "umap", label = TRUE)
+DimPlot(Haniffa.all, reduction = "umap", group.by = "final_clustering", label = TRUE, repel = TRUE)+NoLegend()
+DimPlot(Haniffa.all, reduction = "umap", group.by = "Status", label = FALSE)
+DimPlot(Haniffa.all, reduction = "umap", group.by = "Site", label = FALSE)
+DimPlot(Haniffa.all, reduction = "umap", group.by = "Tissue", label = FALSE)
+DimPlot(Haniffa.all, reduction = "umap", group.by = "Location", label = FALSE)
+DimPlot(Haniffa.all, reduction = "umap", group.by = "Sex", label = FALSE)
+
+#Subsetting melanocytes
+Idents(Haniffa.all) <- "final_clustering"
+Haniffa.mel <- subset(Haniffa.all, idents = "Melanocyte")
+Haniffa.mel <- NormalizeData(Haniffa.mel, verbose = FALSE)
+Haniffa.mel <- FindVariableFeatures(Haniffa.mel, selection.method = "vst", nfeatures = 2000, verbose = FALSE)
+Haniffa.mel <- CellCycleScoring(Haniffa.mel, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Haniffa.mel <- RunFastMNN(object.list = SplitObject(Haniffa.mel, split.by = "donor_id"))
+Haniffa.mel <- RunUMAP(Haniffa.mel, reduction = "mnn", dims = 1:30)
+Haniffa.mel <- FindNeighbors(Haniffa.mel, dims = 1:30, reduction = "mnn")
+Haniffa.mel <- FindClusters(Haniffa.mel, resolution = .2)
+DimPlot(Haniffa.mel, reduction = "umap", label = TRUE)
+
+save(Haniffa.all, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Haniffa/Haniffa.all.RData")
+save(Haniffa.mel, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Haniffa/Haniffa.mel.RData")
+```
+
+## Guttman et al
+
+```{r Guttman et al}
+# object creation and metadata formatting 
+guttman1 <- read.csv(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Guttman/Raw/GSE147424_RAW/GSM4430459_MS.sample1.clean.data.txt.gz", row.names = 1)
+files <- list.files(path= "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Guttman/Raw/GSE147424_RAW/")
+sample.names <- c("S1_LS", "S2_LS", "S3_NL", "S4_H", "S5_LS", "S6_H", "S7_LS", "S8_H", "S9_H", "S10_H", "S11_NL", "S12_H", "S13_H", "S14_NL", "S15_NL", "S16_NL", "S17_H")
+for(i in 1:length(files)){
+  temp <- read.csv(file = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Guttman/Raw/GSE147424_RAW/", files[i]), row.names = 1)
+  temp <- as.matrix(temp)
+  temp <- as(temp, "sparseMatrix")
+  temp <- CreateSeuratObject(counts = temp)
+  if(grepl("LS", sample.names[i])){
+    temp$Status <- "LS"
+  }else if(grepl("NL", sample.names[i])){
+    temp$Status <- "NL"
+  }else if(grepl("H", sample.names[i])){
+    temp$Status <- "H"}
+  assign(paste(sample.names[i]), temp)
+}
+Guttman.all <- merge(S1_LS, S2_LS)
+for(i in 3:length(sample.names)){
+  temp <- get(sample.names[i]) 
+  Guttman.all<- merge(Guttman.all, temp)
+}
+#QC and Clustering
+mt.genes <- rownames(Guttman.all)[grep("^MT-", rownames(Guttman.all))]
+Guttman.all <- PercentageFeatureSet(Guttman.all, features = mt.genes, col.name = "percent.mt")
+rb.genes <- rownames(Guttman.all)[grep("^RP[SL]",rownames(Guttman.all))]
+Guttman.all <- PercentageFeatureSet(Guttman.all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(Guttman.all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+Guttman.all$novelty.score <- novelty$Score
+Idents(Guttman.all) <- "orig.ident"
+VlnPlot(Guttman.all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(Guttman.all, features = c("percent.mt", "percent.ribo"), ncol = 3)
+VlnPlot(Guttman.all, features = "nFeature_RNA") + geom_hline(yintercept = 200)
+VlnPlot(Guttman.all, features = "nCount_RNA") + geom_hline(yintercept = 6500)
+FeatureScatter(Guttman.all, feature1 = "nCount_RNA", feature2 = "percent.mt")
+FeatureScatter(Guttman.all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+FeatureScatter(Guttman.all, feature1 = "nFeature_RNA", feature2 = "percent.mt")
+
+Guttman.all$sample <- Idents(Guttman.all)
+Guttman.all <- NormalizeData(Guttman.all, verbose = FALSE)
+Guttman.all <- FindVariableFeatures(Guttman.all, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Guttman.all <- CellCycleScoring(Guttman.all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Guttman.all <- RunFastMNN(object.list = SplitObject(Guttman.all, split.by = "sample"))
+Guttman.all <- RunUMAP(Guttman.all, reduction = "mnn", dims = 1:30)
+Guttman.all <- FindNeighbors(Guttman.all, dims = 1:30, reduction = "mnn")
+Guttman.all <- FindClusters(Guttman.all, resolution = .4)
+DimPlot(Guttman.all, reduction = "umap", label = TRUE)
+DimPlot(Guttman.all, reduction = "umap", group.by = "sample", label = TRUE, repel = TRUE)+NoLegend()
+DimPlot(Guttman.all, reduction = "umap", group.by = "Status", label = FALSE)
+annotation.genes <- c("KRT15", "KRT14", "KRT5", "KRT1", "KRT10", "KRT6", "TOP2A", "UBE2C", "CFD", "CFH", "MFAP5", "FBN1", "COL1A1", "COL6A3", "TAGLN", "ACTA2", "DCT", "MLANA", "DCD", "AQP5", "ACKR1", "VWF", "PECAM1", "FABP4", "CD36", "CCL21", "LYVE1", "LYZ", "FCER1G", "CD52", "CD3D")
+DotPlot(Guttman.all, features = rev(annotation.genes), cols = "RdBu")+coord_flip()
+
+DE.13 <- FindMarkers(Guttman.all, ident.1 = 13)
+#remove cluster 13 likely doublets
+Guttman.all <- subset(Guttman.all, idents = 13, invert = TRUE)
+Guttman.all <- NormalizeData(Guttman.all, verbose = FALSE)
+Guttman.all <- FindVariableFeatures(Guttman.all, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Guttman.all <- CellCycleScoring(Guttman.all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Guttman.all <- RunFastMNN(object.list = SplitObject(Guttman.all, split.by = "sample"))
+Guttman.all <- RunUMAP(Guttman.all, reduction = "mnn", dims = 1:30)
+Guttman.all <- FindNeighbors(Guttman.all, dims = 1:30, reduction = "mnn")
+Guttman.all <- FindClusters(Guttman.all, resolution = .4)
+DimPlot(Guttman.all, reduction = "umap", label = TRUE)
+DimPlot(Guttman.all, reduction = "umap", group.by = "sample", label = TRUE, repel = TRUE)+NoLegend()
+DimPlot(Guttman.all, reduction = "umap", group.by = "Status", label = FALSE)
+annotation.genes <- c("KRT15", "KRT14", "KRT5", "KRT1", "KRT10", "KRT6", "TOP2A", "UBE2C", "CFD", "CFH", "MFAP5", "FBN1", "COL1A1", "COL6A3", "TAGLN", "ACTA2", "DCT", "MLANA", "DCD", "AQP5", "ACKR1", "VWF", "PECAM1", "FABP4", "CD36", "CCL21", "LYVE1", "LYZ", "FCER1G", "CD52", "CD3D")
+DotPlot(Guttman.all, features = rev(annotation.genes), cols = "RdBu")+coord_flip()
+
+Idents(Guttman.all) <- "seurat_clusters"
+cluster_levels <- c(9,3,5,8,0,13,6,10,12,1,2,11,7,4)
+new.cluster.ids <- c("KC", "KC", "KC", "FB", "FB", "FB", "PC-vSMC", "MEL/NC/SC", "SGC", "VEC", "VEC", "LEC", "MAC-DC", "TC-NKT")
+Idents(Guttman.all) <- plyr::mapvalues(x = Idents(Guttman.all), from = cluster_levels, to = new.cluster.ids)
+Guttman.all$Cell.Type <- Idents(Guttman.all)
+Idents(Guttman.all) <- "Cell.Type"
+cluster_levels <- c("KC", "FB", "PC-vSMC", "MEL/NC/SC", "SGC", "VEC", "LEC", "MAC-DC", "TC-NKT")
+Guttman.all@meta.data$Cell.Type <- factor(x = Idents(Guttman.all), levels = cluster_levels)
+DimPlot(Guttman.all, reduction = "umap", group.by = "Cell.Type", label = TRUE, repel = TRUE)+NoLegend()
+DotPlot(Guttman.all, features = rev(annotation.genes), cols = "RdBu", group.by = "Cell.Type")+coord_flip()
+save(Guttman.all, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Guttman/Processed/Guttman.all.RData")
+
+#Subsetting melanocytes
+Guttman.mel <- subset(Guttman.all, idents = "MEL/NC/SC")
+Guttman.mel <- NormalizeData(Guttman.mel, verbose = FALSE)
+Guttman.mel <- FindVariableFeatures(Guttman.mel, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Guttman.mel <- RunFastMNN(object.list = SplitObject(Guttman.mel, split.by = "sample"))
+Guttman.mel <- RunUMAP(Guttman.mel, reduction = "mnn", dims = 1:30)
+Guttman.mel <- FindNeighbors(Guttman.mel, dims = 1:30, reduction = "mnn")
+Guttman.mel <- FindClusters(Guttman.mel, resolution = .1)
+DimPlot(Guttman.mel, reduction = "umap", label = TRUE)
+DimPlot(Guttman.mel, reduction = "umap", group.by = "sample", label = TRUE, repel = TRUE)+NoLegend()
+DimPlot(Guttman.mel, reduction = "umap", group.by = "Status", label = FALSE)
+annotation.genes <- c("MITF", "DCT", "TYR", "MLANA", "NRXN1", "SCN7A", "GLDN", "TJP1")
+DotPlot(Guttman.mel, features = rev(annotation.genes), cols = "RdBu")+coord_flip()
+
+Guttman.mel <- subset(Guttman.mel, idents = 1)
+Guttman.mel <- NormalizeData(Guttman.mel, verbose = FALSE)
+Guttman.mel <- FindVariableFeatures(Guttman.mel, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Guttman.mel <- RunFastMNN(object.list = SplitObject(Guttman.mel, split.by = "sample"))
+Guttman.mel <- RunUMAP(Guttman.mel, reduction = "mnn", dims = 1:30)
+Guttman.mel <- FindNeighbors(Guttman.mel, dims = 1:30, reduction = "mnn")
+Guttman.mel <- FindClusters(Guttman.mel, resolution = .1)
+DimPlot(Guttman.mel, reduction = "umap", label = TRUE)
+DimPlot(Guttman.mel, reduction = "umap", group.by = "sample", label = TRUE, repel = TRUE)+NoLegend()
+DimPlot(Guttman.mel, reduction = "umap", group.by = "Status", label = FALSE)
+annotation.genes <- c("MITF", "DCT", "TYR", "MLANA")
+DotPlot(Guttman.mel, features = rev(annotation.genes), cols = "RdBu")+coord_flip()
+
+save(Guttman.all, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Guttman/Processed/Guttman.all.RData")
+save(Guttman.mel, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Guttman/Processed/Guttman.mel.RData")
+```
+
+## Cho et al.
+
+```{r Cho et al.}
+# object creation and metadata formatting 
+cho.counts <- fread(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Cho/Raw/Cell Reports Processed Data/counts_filt.csv.gz")
+genes <- cho.counts$V1
+cho.counts <- cho.counts[,2:length(cho.counts)]
+cho.counts <- as.matrix(cho.counts)
+cho.counts <- as(cho.counts, "sparseMatrix")
+rownames(cho.counts) <- genes
+cho.meta <- read.csv(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Cho/Raw/Cell Reports Processed Data/publication_celldata.csv", row.names = 1)
+Cho.all <- CreateSeuratObject(counts = cho.counts, meta.data = cho.meta)
+
+#QC and Clustering
+mt.genes <- rownames(Cho.all)[grep("^MT-", rownames(Cho.all))]
+Cho.all <- PercentageFeatureSet(Cho.all, features = mt.genes, col.name = "percent.mt")
+rb.genes <- rownames(Cho.all)[grep("^RP[SL]",rownames(Cho.all))]
+Cho.all <- PercentageFeatureSet(Cho.all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(Cho.all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+Cho.all$novelty.score <- novelty$Score
+Idents(Cho.all) <- "orig.ident"
+VlnPlot(Cho.all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(Cho.all, features = c("percent.mt", "percent.ribo"), ncol = 3)
+VlnPlot(Cho.all, features = "nFeature_RNA") + geom_hline(yintercept = 200)
+VlnPlot(Cho.all, features = "nCount_RNA") + geom_hline(yintercept = 6500)
+FeatureScatter(Cho.all, feature1 = "nCount_RNA", feature2 = "percent.mt")
+FeatureScatter(Cho.all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+FeatureScatter(Cho.all, feature1 = "nFeature_RNA", feature2 = "percent.mt")
+
+Cho.all <- NormalizeData(Cho.all, verbose = FALSE)
+Cho.all <- FindVariableFeatures(Cho.all, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Cho.all <- CellCycleScoring(Cho.all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Cho.all <- RunFastMNN(object.list = SplitObject(Cho.all, split.by = "sample"))
+Cho.all <- RunUMAP(Cho.all, reduction = "mnn", dims = 1:30)
+Cho.all <- FindNeighbors(Cho.all, dims = 1:30, reduction = "mnn")
+Cho.all <- FindClusters(Cho.all, resolution = .4)
+DimPlot(Cho.all, reduction = "umap", label = TRUE)
+DimPlot(Cho.all, reduction = "umap", group.by = "sample", label = FALSE)
+DimPlot(Cho.all, reduction = "umap", group.by = "tissue", label = FALSE)
+DimPlot(Cho.all, reduction = "umap", group.by = "cluster.name", label = FALSE)
+VlnPlot(Cho.all, features = c("MITF", "DCT", "TYR", "MLANA"), pt.size = 0)
+
+#Subsetting melanocytes
+Cho.mel <- subset(Cho.all, idents = c(7,9,14))
+Cho.mel <- NormalizeData(Cho.mel, verbose = FALSE)
+Cho.mel <- FindVariableFeatures(Cho.mel, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Cho.mel <- CellCycleScoring(Cho.mel, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Cho.mel <- RunFastMNN(object.list = SplitObject(Cho.mel, split.by = "sample"))
+Cho.mel <- RunUMAP(Cho.mel, reduction = "mnn", dims = 1:30)
+Cho.mel <- FindNeighbors(Cho.mel, dims = 1:30, reduction = "mnn")
+Cho.mel <- FindClusters(Cho.mel, resolution = .4)
+DimPlot(Cho.mel, reduction = "umap", label = TRUE)
+DimPlot(Cho.mel, reduction = "umap", group.by = "sample", label = FALSE)
+DimPlot(Cho.mel, reduction = "umap", group.by = "tissue", label = FALSE)
+DimPlot(Cho.mel, reduction = "umap", group.by = "Phase", label = FALSE)
+VlnPlot(Cho.mel, features = c("MITF", "DCT", "TYR", "MLANA"), pt.size = 0)
+FeaturePlot(Cho.mel, features = "MLANA")
+
+save(Cho.all, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Cho/Processed/Cho.all.RData")
+save(Cho.mel, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Cho/Processed/Cho.mel.RData")
+```
+
+## Hughes et al.
+
+```{r Hughes et al.}
+# object creation and metadata formatting 
+hughes.counts <- fread(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Hughes/raw1/ExpressionFile.txt.gz")
+hughes.meta1 <- fread(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Hughes/raw1/MetadataUploadFinal.txt")
+hughes.meta2 <- fread(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Hughes/raw1/alexandria_structured_metadata.txt")
+hughes.meta1 <- hughes.meta1[2:length(rownames(hughes.meta1)),]
+hughes.meta2 <- hughes.meta2[2:length(rownames(hughes.meta2)),]
+hughes.meta <- cbind(hughes.meta1, hughes.meta2)
+colnames(hughes.counts)
+genes <- hughes.counts$GENE
+hughes.counts <- hughes.counts[,2:length(hughes.counts)]
+hughes.counts <- as.matrix(hughes.counts)
+hughes.counts <- as(hughes.counts, "sparseMatrix")
+rownames(hughes.counts) <- genes
+cells <- as.character(hughes.meta$NAME)
+hughes.meta <- hughes.meta[,2:length(hughes.meta)]
+hughes.meta <- as.data.frame(hughes.meta)
+rownames(hughes.meta) <- cells
+hughes.meta <- hughes.meta[,c(1:4,12:19,21,23,25,26,29,30)]
+Hughes.all <- CreateSeuratObject(counts = hughes.counts, meta.data = hughes.meta)
+
+#QC and Clustering
+mt.genes <- rownames(Hughes.all)[grep("^MT-", rownames(Hughes.all))]
+Hughes.all <- PercentageFeatureSet(Hughes.all, features = mt.genes, col.name = "percent.mt")
+rb.genes <- rownames(Hughes.all)[grep("^RP[SL]",rownames(Hughes.all))]
+Hughes.all <- PercentageFeatureSet(Hughes.all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(Hughes.all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+Hughes.all$novelty.score <- novelty$Score
+
+Idents(Hughes.all) <- "orig.ident"
+VlnPlot(Hughes.all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(Hughes.all, features = c("percent.mt", "percent.ribo"), ncol = 3)
+VlnPlot(Hughes.all, features = "nFeature_RNA") + geom_hline(yintercept = 200)
+VlnPlot(Hughes.all, features = "nCount_RNA") + geom_hline(yintercept = 6500)
+FeatureScatter(Hughes.all, feature1 = "nCount_RNA", feature2 = "percent.mt")
+FeatureScatter(Hughes.all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+FeatureScatter(Hughes.all, feature1 = "nFeature_RNA", feature2 = "percent.mt")
+
+Hughes.all <- NormalizeData(Hughes.all, verbose = FALSE)
+Hughes.all <- FindVariableFeatures(Hughes.all, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Hughes.all <- CellCycleScoring(Hughes.all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Hughes.all <- RunFastMNN(object.list = SplitObject(Hughes.all, split.by = "donor_id"))
+Hughes.all <- RunUMAP(Hughes.all, reduction = "mnn", dims = 1:30)
+Hughes.all <- FindNeighbors(Hughes.all, dims = 1:30, reduction = "mnn")
+Hughes.all <- FindClusters(Hughes.all, resolution = .4)
+DimPlot(Hughes.all, reduction = "umap", label = TRUE)
+DimPlot(Hughes.all, reduction = "umap", group.by = "Condition", label = FALSE)
+DimPlot(Hughes.all, reduction = "umap", group.by = "CellType1.50", label = FALSE)
+DimPlot(Hughes.all, reduction = "umap", group.by = "Specific", label = FALSE)
+DimPlot(Hughes.all, reduction = "umap", group.by = "sex", label = FALSE)
+DimPlot(Hughes.all, reduction = "umap", group.by = "race__ontology_label", label = FALSE)
+DimPlot(Hughes.all, reduction = "umap", group.by = "Age", label = FALSE)
+VlnPlot(Hughes.all, features = c("MITF", "DCT", "TYR", "MLANA"), pt.size = 0)
+
+#Subsetting melanocytes
+Idents(Hughes.all) <- "CellType1.50"
+Hughes.mel <- subset(Hughes.all, idents = "Melanocyte")
+Hughes.mel <- NormalizeData(Hughes.mel, verbose = FALSE)
+Hughes.mel <- FindVariableFeatures(Hughes.mel, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Hughes.mel <- CellCycleScoring(Hughes.mel, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Hughes.mel <- RunFastMNN(object.list = SplitObject(Hughes.mel, split.by = "donor_id"))
+Hughes.mel <- RunUMAP(Hughes.mel, reduction = "mnn", dims = 1:30)
+Hughes.mel <- FindNeighbors(Hughes.mel, dims = 1:30, reduction = "mnn")
+Hughes.mel <- FindClusters(Hughes.mel, resolution = .4)
+DimPlot(Hughes.mel, reduction = "umap", label = TRUE)
+DimPlot(Hughes.mel, reduction = "umap", group.by = "Condition", label = FALSE)
+DimPlot(Hughes.mel, reduction = "umap", group.by = "CellType1.50", label = FALSE)
+DimPlot(Hughes.mel, reduction = "umap", group.by = "Specific", label = FALSE)
+DimPlot(Hughes.mel, reduction = "umap", group.by = "sex", label = FALSE)
+DimPlot(Hughes.mel, reduction = "umap", group.by = "race__ontology_label", label = FALSE)
+DimPlot(Hughes.mel, reduction = "umap", group.by = "Age", label = FALSE)
+
+save(Hughes.all, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Hughes/Processed/Hughes.all.RData")
+save(Hughes.mel, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Hughes/Processed/Hughes.mel.RData")
+```
+
+## Haniffa et al. fetal
+
+```{r Haniffa et al. fetal}
+# object creation and metadata formatting 
+folders <- list.files(path = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Haniffa Fetal/Raw")
+new.names <- sub("^", "HF_", folders)
+meta.data <- fread(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Haniffa Fetal/supp/E-MTAB-7407.sdrf.txt")
+
+for(i in 1:length(folders)){
+  temp.counts <- Read10X(data.dir = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Haniffa Fetal/Raw/", folders[i], "/GRCh38"))
+  temp.meta <- read.csv(file = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Haniffa Fetal/Raw/", folders[i], "/",folders[i], ".csv"), row.names = 1)
+  rownames(temp.meta) <- sub('$', '-1', rownames(temp.meta))
+  temp <- CreateSeuratObject(counts = temp.counts, meta.data = temp.meta, min.cells = 3, min.features = 200)
+  rownum <- which(meta.data$`Source Name` == folders[i])
+  temp$Sample <- meta.data$`Comment[ENA_SAMPLE]`[rownum]
+  temp$Age <- meta.data$`Characteristics[age]`[rownum]
+  temp$Sex <- meta.data$`Characteristics[sex]`[rownum]
+  temp$Tissue <- meta.data$`Characteristics[organism part]`[rownum]
+  temp$Donor_id <- meta.data$`Characteristics[individual]`[rownum]
+  temp$Trimester <- meta.data$`Characteristics[clinical information]`[rownum]
+  temp$Sorting <- meta.data$`Characteristics[facs sorting]`[rownum]
+  assign(paste(new.names[i]), temp)
+}
+
+Haniffa.fetal.all <- merge(HF_4834STDY7002875, HF_4834STDY7002876)
+for(i in 3:length(new.names)){
+  temp <- get(new.names[i])
+  Haniffa.fetal.all <- merge(Haniffa.fetal.all, temp)
+}
+
+#QC and Clustering
+mt.genes <- rownames(Haniffa.fetal.all)[grep("^MT-", rownames(Haniffa.fetal.all))]
+Haniffa.fetal.all <- PercentageFeatureSet(Haniffa.fetal.all, features = mt.genes, col.name = "percent.mt")
+rb.genes <- rownames(Haniffa.fetal.all)[grep("^RP[SL]",rownames(Haniffa.fetal.all))]
+Haniffa.fetal.all <- PercentageFeatureSet(Haniffa.fetal.all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(Haniffa.fetal.all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+Haniffa.fetal.all$novelty.score <- novelty$Score
+
+Haniffa.fetal.all <- subset(Haniffa.fetal.all, subset = percent.mt < 20)
+
+Idents(Haniffa.fetal.all) <- "orig.ident"
+VlnPlot(Haniffa.fetal.all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(Haniffa.fetal.all, features = c("percent.mt", "percent.ribo"), ncol = 3)
+VlnPlot(Haniffa.fetal.all, features = "nFeature_RNA") + geom_hline(yintercept = 200)
+VlnPlot(Haniffa.fetal.all, features = "nCount_RNA") + geom_hline(yintercept = 6500)
+FeatureScatter(Haniffa.fetal.all, feature1 = "nCount_RNA", feature2 = "percent.mt")
+FeatureScatter(Haniffa.fetal.all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+FeatureScatter(Haniffa.fetal.all, feature1 = "nFeature_RNA", feature2 = "percent.mt")
+
+Haniffa.fetal.all <- NormalizeData(Haniffa.fetal.all, verbose = FALSE)
+Haniffa.fetal.all <- FindVariableFeatures(Haniffa.fetal.all, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Haniffa.fetal.all <- CellCycleScoring(Haniffa.fetal.all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Haniffa.fetal.all <- RunFastMNN(object.list = SplitObject(Haniffa.fetal.all, split.by = "Sample"))
+Haniffa.fetal.all <- RunUMAP(Haniffa.fetal.all, reduction = "mnn", dims = 1:30)
+Haniffa.fetal.all <- FindNeighbors(Haniffa.fetal.all, dims = 1:30, reduction = "mnn")
+Haniffa.fetal.all <- FindClusters(Haniffa.fetal.all, resolution = .1)
+DimPlot(Haniffa.fetal.all, reduction = "umap", label = TRUE)
+DimPlot(Haniffa.fetal.all, reduction = "umap", group.by = "Sample", label = FALSE)
+DimPlot(Haniffa.fetal.all, reduction = "umap", group.by = "Age", label = FALSE)
+DimPlot(Haniffa.fetal.all, reduction = "umap", group.by = "Sex", label = FALSE)
+DimPlot(Haniffa.fetal.all, reduction = "umap", group.by = "Tissue", label = FALSE)
+DimPlot(Haniffa.fetal.all, reduction = "umap", group.by = "Donor_id", label = FALSE)
+DimPlot(Haniffa.fetal.all, reduction = "umap", group.by = "Trimester", label = FALSE)
+DimPlot(Haniffa.fetal.all, reduction = "umap", group.by = "Cell.Labels", label = TRUE, repel = TRUE)+NoLegend()
+FeaturePlot(Haniffa.fetal.all, features = "MITF", order = TRUE)
+VlnPlot(Haniffa.fetal.all, features = c("MITF"), pt.size = 0)
+VlnPlot(Haniffa.fetal.all, features = c("KIT"), pt.size = 0)
+VlnPlot(Haniffa.fetal.all, features = c("EDNRB"), pt.size = 0)
+VlnPlot(Haniffa.fetal.all, features = c("DHH"), pt.size = 0)
+VlnPlot(Haniffa.fetal.all, features = c("PLP1"), pt.size = 0)
+VlnPlot(Haniffa.fetal.all, features = c("SOX10"), pt.size = 0)
+DimPlot(Haniffa.fetal.all, reduction = "umap", label = TRUE)
+
+Idents(Haniffa.fetal.all) <- "Cell.Labels"
+Haniffa.fetal.no_immune <- subset(Haniffa.fetal.all, idents = c("Non-immune", "Fibroblast", "Hepatocyte", "Endothelial cell"))
+Haniffa.fetal.no_immune <- NormalizeData(Haniffa.fetal.no_immune, verbose = FALSE)
+Haniffa.fetal.no_immune <- FindVariableFeatures(Haniffa.fetal.no_immune, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Haniffa.fetal.no_immune <- CellCycleScoring(Haniffa.fetal.no_immune, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Haniffa.fetal.no_immune <- RunFastMNN(object.list = SplitObject(Haniffa.fetal.no_immune, split.by = "Sample"))
+Haniffa.fetal.no_immune <- RunUMAP(Haniffa.fetal.no_immune, reduction = "mnn", dims = 1:30)
+Haniffa.fetal.no_immune <- FindNeighbors(Haniffa.fetal.no_immune, dims = 1:30, reduction = "mnn")
+Haniffa.fetal.no_immune <- FindClusters(Haniffa.fetal.no_immune, resolution = .1)
+DimPlot(Haniffa.fetal.no_immune, reduction = "umap", label = TRUE)
+DimPlot(Haniffa.fetal.no_immune, reduction = "umap", group.by = "Sample", label = FALSE)
+DimPlot(Haniffa.fetal.no_immune, reduction = "umap", group.by = "Age", label = FALSE)
+DimPlot(Haniffa.fetal.no_immune, reduction = "umap", group.by = "Sex", label = FALSE)
+DimPlot(Haniffa.fetal.no_immune, reduction = "umap", group.by = "Tissue", label = FALSE)
+DimPlot(Haniffa.fetal.no_immune, reduction = "umap", group.by = "Donor_id", label = FALSE)
+DimPlot(Haniffa.fetal.no_immune, reduction = "umap", group.by = "Trimester", label = FALSE)
+DimPlot(Haniffa.fetal.no_immune, reduction = "umap", group.by = "Cell.Labels", label = TRUE, repel = TRUE)+NoLegend()
+VlnPlot(Haniffa.fetal.no_immune, features = c("MITF"), pt.size = 0)
+VlnPlot(Haniffa.fetal.no_immune, features = c("KIT"), pt.size = 0)
+VlnPlot(Haniffa.fetal.no_immune, features = c("EDNRB"), pt.size = 0)
+VlnPlot(Haniffa.fetal.no_immune, features = c("DHH"), pt.size = 0)
+VlnPlot(Haniffa.fetal.no_immune, features = c("PLP1"), pt.size = 0)
+VlnPlot(Haniffa.fetal.no_immune, features = c("SOX10"), pt.size = 0)
+DimPlot(Haniffa.fetal.no_immune, reduction = "umap", label = TRUE)
+
+#Subsetting melanocytes
+Haniffa.fetal.mel <- subset(Haniffa.fetal.no_immune, idents = 8)
+Haniffa.fetal.mel <- NormalizeData(Haniffa.fetal.mel, verbose = FALSE)
+Haniffa.fetal.mel <- FindVariableFeatures(Haniffa.fetal.mel, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Haniffa.fetal.mel <- CellCycleScoring(Haniffa.fetal.mel, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Haniffa.fetal.mel <- RunFastMNN(object.list = SplitObject(Haniffa.fetal.mel, split.by = "Sample"))
+Haniffa.fetal.mel <- RunUMAP(Haniffa.fetal.mel, reduction = "mnn", dims = 1:30)
+Haniffa.fetal.mel <- FindNeighbors(Haniffa.fetal.mel, dims = 1:30, reduction = "mnn")
+Haniffa.fetal.mel <- FindClusters(Haniffa.fetal.mel, resolution = .1)
+DimPlot(Haniffa.fetal.mel, reduction = "umap", label = TRUE)
+DimPlot(Haniffa.fetal.mel, reduction = "umap", group.by = "Sample", label = FALSE)
+DimPlot(Haniffa.fetal.mel, reduction = "umap", group.by = "Age", label = FALSE)
+DimPlot(Haniffa.fetal.mel, reduction = "umap", group.by = "Sex", label = FALSE)
+DimPlot(Haniffa.fetal.mel, reduction = "umap", group.by = "Tissue", label = FALSE)
+DimPlot(Haniffa.fetal.mel, reduction = "umap", group.by = "Donor_id", label = FALSE)
+DimPlot(Haniffa.fetal.mel, reduction = "umap", group.by = "Trimester", label = FALSE)
+DimPlot(Haniffa.fetal.mel, reduction = "umap", group.by = "Cell.Labels", label = TRUE, repel = TRUE)+NoLegend()
+
+save(Haniffa.fetal.all, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Haniffa Fetal/Processed/Haniffa.fetal.all.RData")
+save(Haniffa.fetal.no_immune, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Haniffa Fetal/Processed/Haniffa.fetal.no_immune.RData")
+save(Haniffa.fetal.mel, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Haniffa Fetal/Processed/Haniffa.fetal.mel.RData")
+```
+
+## Brunner et al
+
+```{r Brunner et al}
+# object creation and metadata formatting 
+files <- list.files(path= "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Brunner/Raw/")
+for(i in 1:length(files)){
+  temp.counts <- Read10X(data.dir = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Brunner/Raw/", files[i]))
+  temp <- CreateSeuratObject(temp.counts)
+  temp$Race <- "White"
+  temp$Sample <- paste(files[i])
+  if(files[i] %in% c("AD20", "AD24", "HC5", "HC6", "HC7", "AD1", "AD3")){
+    temp$Sex <- "Male"
+  } else if(files[i] %in% c("AD5", "AD6", "AD7", "AD8")){
+    temp$Sex <- NA
+  }else {
+    temp$Sex <- "Female"
+  }
+  
+  if(files[i] %in% c("AD20", "AD21", "AD24", "AD25")){
+    temp$Status <- "Healed AD"
+  } else if(files[i] %in% c("AD1", "AD2", "AD3", "AD4", "AD5", "AD6", "AD7", "AD8")){
+    temp$Status <- "AD"
+  }else{
+    temp$Status <- "Healthy"
+  }
+  
+  if(files[i] %in% c("AD20")){
+    temp$Age <- 22
+  } else if(files[i] %in% c("AD21")){
+    temp$Age <- 45
+  }else if(files[i] %in% c("AD24", "AD25")){
+    temp$Age <- 41
+  }else if(files[i] %in% c("HC1", "HC2")){
+    temp$Age <- 42
+  }else if(files[i] %in% c("HC3")){
+    temp$Age <- 47
+  }else if(files[i] %in% c("HC4")){
+    temp$Age <- 49
+  }else if(files[i] %in% c("HC5")){
+    temp$Age <- 39
+  }else if(files[i] %in% c("HC6", "HC7")){
+    temp$Age <- 40
+  }else if(files[i] %in% c("AD1")){
+    temp$Age <- 18
+  }else if(files[i] %in% c("AD2")){
+    temp$Age <- 19
+  }else if(files[i] %in% c("AD3")){
+    temp$Age <- 34
+  }else if(files[i] %in% c("AD4")){
+    temp$Age <- 33
+  }else{
+    temp$Age <- NA
+  }
+  assign(paste(files[i]), temp)
+}
+Brunner.all <- merge(AD1, AD2)
+for(i in 3:length(files)){
+  temp <- get(files[i])
+  Brunner.all <- merge(Brunner.all, temp)
+}
+
+#QC and Clustering
+mt.genes <- rownames(Brunner.all)[grep("^MT-", rownames(Brunner.all))]
+Brunner.all <- PercentageFeatureSet(Brunner.all, features = mt.genes, col.name = "percent.mt")
+rb.genes <- rownames(Brunner.all)[grep("^RP[SL]",rownames(Brunner.all))]
+Brunner.all <- PercentageFeatureSet(Brunner.all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(Brunner.all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+Brunner.all$novelty.score <- novelty$Score
+Brunner.all <- subset(Brunner.all, subset = nFeature_RNA > 200 & nFeature_RNA < 6000 & percent.mt < 15)
+Idents(Brunner.all) <- "orig.ident"
+VlnPlot(Brunner.all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(Brunner.all, features = c("percent.mt", "percent.ribo"), ncol = 3)
+VlnPlot(Brunner.all, features = "nFeature_RNA") + geom_hline(yintercept = 200)
+VlnPlot(Brunner.all, features = "nCount_RNA") + geom_hline(yintercept = 6500)
+FeatureScatter(Brunner.all, feature1 = "nCount_RNA", feature2 = "percent.mt")
+FeatureScatter(Brunner.all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+FeatureScatter(Brunner.all, feature1 = "nFeature_RNA", feature2 = "percent.mt")
+
+Brunner.all <- NormalizeData(Brunner.all, verbose = FALSE)
+Brunner.all <- FindVariableFeatures(Brunner.all, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Brunner.all <- CellCycleScoring(Brunner.all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Brunner.all <- RunFastMNN(object.list = SplitObject(Brunner.all, split.by = "Sample"))
+Brunner.all <- RunUMAP(Brunner.all, reduction = "mnn", dims = 1:30)
+Brunner.all <- FindNeighbors(Brunner.all, dims = 1:30, reduction = "mnn")
+Brunner.all <- FindClusters(Brunner.all, resolution = .4)
+DimPlot(Brunner.all, reduction = "umap", label = TRUE)
+DimPlot(Brunner.all, reduction = "umap", group.by = "Sample", label = FALSE)
+DimPlot(Brunner.all, reduction = "umap", group.by = "Sex", label = FALSE)
+DimPlot(Brunner.all, reduction = "umap", group.by = "Status", label = FALSE)
+DimPlot(Brunner.all, reduction = "umap", group.by = "Age", label = FALSE)
+VlnPlot(Brunner.all, features = c("TYR"), pt.size = 0)
+
+#Subsetting melanocytes
+Brunner.mel <- subset(Brunner.all, idents = 7)
+Brunner.mel <- NormalizeData(Brunner.mel, verbose = FALSE)
+Brunner.mel <- FindVariableFeatures(Brunner.mel, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Brunner.mel <- CellCycleScoring(Brunner.mel, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+Brunner.mel <- RunFastMNN(object.list = SplitObject(Brunner.mel, split.by = "Sample"))
+Brunner.mel <- RunUMAP(Brunner.mel, reduction = "mnn", dims = 1:30)
+Brunner.mel <- FindNeighbors(Brunner.mel, dims = 1:30, reduction = "mnn")
+Brunner.mel <- FindClusters(Brunner.mel, resolution = .4)
+DimPlot(Brunner.mel, reduction = "umap", label = TRUE)
+DimPlot(Brunner.mel, reduction = "umap", group.by = "Sample", label = FALSE)
+DimPlot(Brunner.mel, reduction = "umap", group.by = "Sex", label = FALSE)
+DimPlot(Brunner.mel, reduction = "umap", group.by = "Status", label = FALSE)
+DimPlot(Brunner.mel, reduction = "umap", group.by = "Age", label = FALSE)
+VlnPlot(Brunner.mel, features = c("MITF", "DCT", "TYR", "MLANA"), pt.size = 0)
+FeaturePlot(Brunner.mel, features = "MLANA")
+
+save(Brunner.all, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Brunner/Processed/Brunner.all.RData")
+save(Brunner.mel, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Brunner/Processed/Brunner.mel.RData")
+```
+
+## Make metadata labeling consistent across all datasets
+
+```{r Make metadata labeling consistent across all datasets}
+melanocyte.datasets <- c("Yang.mel", "Lyko.mel", "Haniffa.mel", "Guttman.mel", "Cho.mel", "Hughes.mel", "Haniffa.fetal.mel", "Brunner.mel", "Belote.mel")
+drops <- c("orig.ident", "nCount_RNA", "nFeature_RNA", "percent.mt", "percent.ribo", "novelty.score", "S.Score", "G2M.Score", "Phase")
+
+for(x in 1:length(melanocyte.datasets)){
+  data <- get(melanocyte.datasets[x])
+  temp.meta <- data@meta.data[ , !(names(data@meta.data) %in% drops)]
+  meta.list <- vector(mode = "list", length = length(colnames(temp.meta)))
+  names(meta.list) <- colnames(temp.meta)
+  for(i in 1:length(meta.list)){
+    meta.list[[i]] <- names(table(temp.meta[,i])) 
+    }
+  capture.output(meta.list, file = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/", melanocyte.datasets[x], ".txt"))
+}
+
+files <- list.files(path = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/patient.meta.data")
+file.names <- sub('.csv', '', files)
+for(i in 1:length(files)){
+  patient.meta <- read.csv(file = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/patient.meta.data/", files[i]))
+  assign(paste(file.names[i]), patient.meta)
+}
+
+melanocyte.datasets <- c("Yang.mel", "Lyko.mel", "Haniffa.mel", "Guttman.mel", "Cho.mel", "Hughes.mel", "Haniffa.fetal.mel", "Brunner.mel", "Belote.mel")
+patient.meta <- sub('.mel', '.patient.meta', melanocyte.datasets)
+
+Yang.mel$Sample_ID <- Yang.mel$dataset
+Lyko.mel$Sample_ID <- Lyko.mel$subj
+Haniffa.mel$Sample_ID <- Haniffa.mel$donor_id
+Guttman.mel$Sample_ID <- Guttman.mel$sample
+Cho.mel$Sample_ID <- Cho.mel$sample
+Hughes.mel$Sample_ID <- Hughes.mel$SampleCondition
+Haniffa.fetal.mel$Sample_ID <- Haniffa.fetal.mel$Donor_id
+Brunner.mel$Sample_ID <- Brunner.mel$Sample
+Belote.mel$Sample_ID <- Belote.mel$Sample
+
+for(i in 1:length(melanocyte.datasets)){
+temp.ds <- get(melanocyte.datasets[i])
+temp.meta <- get(patient.meta[i])
+samples <- names(table(temp.ds$Sample_ID))
+temp.ds$Dataset <- melanocyte.datasets[i]
+temp.ds$Dataset_Sample <- sub("^", paste0(melanocyte.datasets[i], "_"), as.character(temp.ds$Sample_ID))
+ds.meta <- temp.ds@meta.data
+drops <- colnames(temp.meta)
+ds.meta <- ds.meta[ , !(names(ds.meta) %in% drops)]
+ds.meta[,(length(ds.meta)+1):(length(ds.meta)+length(temp.meta))] <- NA
+colnames(ds.meta) <- c(colnames(ds.meta)[1:(length(ds.meta)-length(colnames(temp.meta)))], colnames(temp.meta))
+for(x in 1:length(samples)){
+rownums <- which(ds.meta$Sample_ID == samples[x])
+meta.row <- which(temp.meta$Sample == samples[x])
+ds.meta$Sample[rownums] <- temp.meta$Sample[meta.row]
+ds.meta$Disease_Status[rownums] <- temp.meta$Disease_Status[meta.row]
+ds.meta$Sex[rownums] <- temp.meta$Sex[meta.row]
+if("Age" %in% colnames(temp.meta)){
+  ds.meta$Age[rownums] <- temp.meta$Age[meta.row]
+}else{
+  Sys.sleep(0)
+}
+ds.meta$Stage[rownums] <- temp.meta$Stage[meta.row]
+ds.meta$Race[rownums] <- temp.meta$Race[meta.row]
+if("Site" %in% colnames(temp.meta)){
+  ds.meta$Site[rownums] <- temp.meta$Site[meta.row]
+}else{
+  Sys.sleep(0)
+}
+ds.meta$Tissue[rownums] <- temp.meta$Tissue[meta.row]
+ds.meta$Tissue_Site[rownums] <- temp.meta$Tissue_Site[meta.row]
+}
+temp.ds@meta.data <- ds.meta
+assign(paste(melanocyte.datasets[i]), temp.ds)
+}
+
+Idents(Brunner.mel) <- "Sample_ID"
+###remove "NA" samples from Brunner
+Brunner.mel <- subset(Brunner.mel, idents = as.character(names(table(Brunner.mel@meta.data$Sample_ID))))
+```
+
+## Merge all primary melanocyte datasets
+
+```{r Merge all primary melanocyte datasets}
+Primary.Melanocytes.All <- merge(Yang.mel, Lyko.mel)
+for(i in 3:length(melanocyte.datasets)){
+  temp <- get(melanocyte.datasets[i])
+  Primary.Melanocytes.All <- merge(Primary.Melanocytes.All, temp)
+}
+
+Primary.Melanocytes.All <- NormalizeData(Primary.Melanocytes.All, verbose = FALSE)
+Primary.Melanocytes.All <- FindVariableFeatures(Primary.Melanocytes.All, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Primary.Melanocytes.All <- RunFastMNN(object.list = SplitObject(Primary.Melanocytes.All, split.by = "Dataset"))
+Primary.Melanocytes.All <- RunUMAP(Primary.Melanocytes.All, reduction = "mnn", dims = 1:30)
+Primary.Melanocytes.All <- FindNeighbors(Primary.Melanocytes.All, dims = 1:30, reduction = "mnn")
+Primary.Melanocytes.All <- FindClusters(Primary.Melanocytes.All, resolution = .2)
+DimPlot(Primary.Melanocytes.All, reduction = "umap", label = TRUE)
+
+#Subset Healthy melanocytes
+Idents(Primary.Melanocytes.All) <- "Disease_Status"
+Primary.Melanocytes.Healthy <- subset(Primary.Melanocytes.All, idents = "Healthy")
+Primary.Melanocytes.Healthy <- NormalizeData(Primary.Melanocytes.Healthy, verbose = FALSE)
+Primary.Melanocytes.Healthy <- FindVariableFeatures(Primary.Melanocytes.Healthy, selection.method = "vst", 
+        nfeatures = 2000, verbose = FALSE)
+Primary.Melanocytes.Healthy <- RunFastMNN(object.list = SplitObject(Primary.Melanocytes.Healthy, split.by = "Dataset"))
+Primary.Melanocytes.Healthy <- RunUMAP(Primary.Melanocytes.Healthy, reduction = "mnn", dims = 1:30)
+Primary.Melanocytes.Healthy <- FindNeighbors(Primary.Melanocytes.Healthy, dims = 1:30, reduction = "mnn")
+Primary.Melanocytes.Healthy <- FindClusters(Primary.Melanocytes.Healthy, resolution = .1)
+DimPlot(Primary.Melanocytes.Healthy, reduction = "umap", label = FALSE)
+DimPlot(Primary.Melanocytes.Healthy, reduction = "umap", group.by = "Subtype", label = FALSE)
+DimPlot(Primary.Melanocytes.Healthy, reduction = "umap", group.by = "Dataset", label = FALSE)
+
+#format metadata
+Idents(Primary.Melanocytes.Healthy) <- "seurat_clusters"
+cluster_levels <- names(table(Primary.Melanocytes.Healthy$seurat_clusters))
+new.cluster.ids <- c("pMelanocyte 1", "pMelanocyte 2", "pMelanocyte 3", "pMelanocyte 4")
+Idents(Primary.Melanocytes.Healthy) <- plyr::mapvalues(x = Idents(Primary.Melanocytes.Healthy), from = cluster_levels, to = new.cluster.ids)
+Primary.Melanocytes.Healthy$Subtype <- Idents(Primary.Melanocytes.Healthy)
+
+Idents(Primary.Melanocytes.Healthy) <- "Tissue_Site"
+cluster_levels <- names(table(Primary.Melanocytes.Healthy$Tissue_Site))
+new.cluster.ids <- c("Trunk", "Mix", "Mix", "Mix", "Trunk", "Mix", "Posterior", "Posterior", "Posterior", "Mix", "Posterior", "Trunk", "Anterior", "Trunk", "Undisclosed")
+Idents(Primary.Melanocytes.Healthy) <- plyr::mapvalues(x = Idents(Primary.Melanocytes.Healthy), from = cluster_levels, to = new.cluster.ids)
+Primary.Melanocytes.Healthy$APaxis <- Idents(Primary.Melanocytes.Healthy)
+cluster_levels <- c("Anterior", "Trunk", "Posterior", "Mix", "Undisclosed")
+Primary.Melanocytes.Healthy@meta.data$APaxis <- factor(x = Idents(Primary.Melanocytes.Healthy), levels = cluster_levels)
+
+Idents(Primary.Melanocytes.Healthy) <- "Tissue_Site"
+cluster_levels <- names(table(Primary.Melanocytes.Healthy$Tissue_Site))
+new.cluster.ids <- c("Ambigious", "Ambigious", "Mix", "Mix", "Ventral", "Ambigious", "Ventral", "Ventral", "Ambigious", "Mix", "Mix", "Ventral", "Ambigious", "Ventral", "Undisclosed")
+Idents(Primary.Melanocytes.Healthy) <- plyr::mapvalues(x = Idents(Primary.Melanocytes.Healthy), from = cluster_levels, to = new.cluster.ids)
+Primary.Melanocytes.Healthy$DVaxis <- Idents(Primary.Melanocytes.Healthy)
+cluster_levels <- c("Ventral", "Mix", "Ambigious", "Undisclosed")
+Primary.Melanocytes.Healthy@meta.data$DVaxis <- factor(x = Idents(Primary.Melanocytes.Healthy), levels = cluster_levels)
+
+Idents(Primary.Melanocytes.Healthy) <- "Tissue_Site"
+cluster_levels <- names(table(Primary.Melanocytes.Healthy$Tissue_Site))
+new.cluster.ids <- c("Peripheral", "Peripheral", "Peripheral", "Peripheral", "Central", "Peripheral", "Central", "Central", "Peripheral", "Peripheral", "Peripheral", "Peripheral", "Central", "Central", "Undisclosed")
+Idents(Primary.Melanocytes.Healthy) <- plyr::mapvalues(x = Idents(Primary.Melanocytes.Healthy), from = cluster_levels, to = new.cluster.ids)
+Primary.Melanocytes.Healthy$CPaxis <- Idents(Primary.Melanocytes.Healthy)
+cluster_levels <- c("Central", "Peripheral", "Undisclosed")
+Primary.Melanocytes.Healthy@meta.data$CPaxis <- factor(x = Idents(Primary.Melanocytes.Healthy), levels = cluster_levels)
+
+Idents(Primary.Melanocytes.Healthy) <- "Age"
+cluster_levels <- c("7fw", "8fw", "9fw", "9.5fw", "10fw", "12fw", "16fw", "18fw", "0", "24", "25", "27", "28", "35", "37", "39", "40", "42", "47", "49", "52", "53", "56", "58", "60", "61", "63", "65", "66", "68", "69", "70", "77", "81", "Unknown")
+Primary.Melanocytes.Healthy@meta.data$Age <- factor(x = Idents(Primary.Melanocytes.Healthy), levels = cluster_levels)
+
+Idents(Primary.Melanocytes.Healthy) <- "Stage"
+cluster_levels <- c("Fetal", "Neo", "Adult")
+Primary.Melanocytes.Healthy@meta.data$Stage <- factor(x = Idents(Primary.Melanocytes.Healthy), levels = cluster_levels)
+
+Idents(Primary.Melanocytes.Healthy) <- "Age"
+cluster_levels <- names(table(Primary.Melanocytes.Healthy$Age))
+new.cluster.ids <- c("1st Trimester", "1st Trimester", "1st Trimester", "1st Trimester", "1st Trimester", "2nd Trimester", "2nd Trimester", "2nd Trimester", "Neonatal", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Adult", "Senior", "Senior", "Senior", "Senior", "Senior", "Senior", "Senior", "Senior", "Senior", "Senior", "Undisclosed")
+Idents(Primary.Melanocytes.Healthy) <- plyr::mapvalues(x = Idents(Primary.Melanocytes.Healthy), from = cluster_levels, to = new.cluster.ids)
+Primary.Melanocytes.Healthy$Age_Group <- Idents(Primary.Melanocytes.Healthy)
+cluster_levels <- c("1st Trimester", "2nd Trimester", "Neonatal", "Adult", "Senior","Undisclosed")
+Primary.Melanocytes.Healthy@meta.data$Age_Group <- factor(x = Idents(Primary.Melanocytes.Healthy), levels = cluster_levels)
+
+Idents(Primary.Melanocytes.Healthy) <- "Age"
+cluster_levels <- names(table(Primary.Melanocytes.Healthy$Age))
+new.cluster.ids <- c("1st Trimester", "1st Trimester", "1st Trimester", "1st Trimester", "1st Trimester", "2nd Trimester", "2nd Trimester", "2nd Trimester", "Neonatal", "20s", "20s", "20s", "20s", "30s", "30s", "30s", "40s", "40s", "40s", "40s", "50s", "50s", "50s", "50s", "60s", "60s", "60s", "60s", "60s", "60s", "60s", "70+", "70+", "70+", "Undisclosed")
+Idents(Primary.Melanocytes.Healthy) <- plyr::mapvalues(x = Idents(Primary.Melanocytes.Healthy), from = cluster_levels, to = new.cluster.ids)
+Primary.Melanocytes.Healthy$Age_Range <- Idents(Primary.Melanocytes.Healthy)
+cluster_levels <- c("1st Trimester", "2nd Trimester", "Neonatal", "20s", "30s", "40s", "50s", "60s", "70+", "Undisclosed")
+Primary.Melanocytes.Healthy@meta.data$Age_Range <- factor(x = Idents(Primary.Melanocytes.Healthy), levels = cluster_levels)
+```
+

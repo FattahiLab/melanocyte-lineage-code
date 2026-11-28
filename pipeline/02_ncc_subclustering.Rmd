@@ -1,0 +1,251 @@
+---
+title: "Pipeline 02 | SOX10+ NCC subclustering"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+Subclustering of the SOX10+ compartment of each dataset, and the merged
+T1/T2 melanocyte object.
+
+## D6 Subclustering NCCs
+
+```{r D6 Subclustering NCCs}
+Idents(D6_all) <- "Cell.Type"
+DefaultAssay(D6_all) <- "RNA"
+D6_cr <- subset(D6_all, idents = c("S1 NCC"))
+D6_cr <- NormalizeData(D6_cr)
+D6_cr <- FindVariableFeatures(D6_cr)
+D6_cr <- ScaleData(D6_cr, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+D6_cr <- RunPCA(D6_cr)
+ElbowPlot(D6_cr, ndims = 30) + geom_hline(yintercept = 2.75)
+num.pcs <- length(D6_cr@reductions[["pca"]]@stdev[D6_cr@reductions[["pca"]]@stdev > 2.75])
+D6_cr <- RunUMAP(D6_cr, reduction = "pca", dims = 1:num.pcs)
+D6_cr <- FindNeighbors(D6_cr, dims = 1:num.pcs)
+D6_cr <- FindClusters(D6_cr, resolution = .2)
+DimPlot(D6_cr, reduction = "pca", label = TRUE)+NoLegend()
+DimPlot(D6_cr, reduction = "umap", label = TRUE)+NoLegend()
+
+#Annotate
+Idents(D6_cr) <- "seurat_clusters"
+cluster_levels <- c(0)
+D6_cr@meta.data$seurat_clusters <- factor(x = Idents(D6_cr), levels = cluster_levels)
+
+Idents(D6_cr) <- "seurat_clusters"
+new.cluster.ids <- c("S1 NCC")
+Idents(D6_cr) <- plyr::mapvalues(x = Idents(D6_cr), from = cluster_levels, to = new.cluster.ids)
+D6_cr$Subtype <- Idents(D6_cr)
+```
+
+## D15 Subclustering NCCs
+
+```{r D15 Subclustering NCCs}
+Idents(indir_D15_all) <- "Cell.Type"
+DefaultAssay(indir_D15_all) <- "RNA"
+indir_D15_cr <- subset(indir_D15_all, idents = c("S2 NCC"))
+indir_D15_cr <- NormalizeData(indir_D15_cr)
+indir_D15_cr <- FindVariableFeatures(indir_D15_cr)
+indir_D15_cr <- ScaleData(indir_D15_cr, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+indir_D15_cr <- RunPCA(indir_D15_cr)
+ElbowPlot(indir_D15_cr, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(indir_D15_cr@reductions[["pca"]]@stdev[indir_D15_cr@reductions[["pca"]]@stdev > 2])
+indir_D15_cr <- RunUMAP(indir_D15_cr, reduction = "pca", dims = 1:num.pcs)
+indir_D15_cr <- FindNeighbors(indir_D15_cr, dims = 1:num.pcs)
+indir_D15_cr <- FindClusters(indir_D15_cr, resolution = .2)
+DimPlot(indir_D15_cr, reduction = "pca", label = TRUE)+NoLegend()
+DimPlot(indir_D15_cr, reduction = "umap", label = TRUE)+NoLegend()
+VlnPlot(indir_D15_cr, features = "SIX1")
+
+###Clusters 2 is high for  trigeminal markers, remove
+indir_D15_cr <- subset(indir_D15_cr, idents = 2, invert = TRUE)
+indir_D15_cr <- NormalizeData(indir_D15_cr)
+indir_D15_cr <- FindVariableFeatures(indir_D15_cr)
+indir_D15_cr <- ScaleData(indir_D15_cr, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+indir_D15_cr <- RunPCA(indir_D15_cr)
+ElbowPlot(indir_D15_cr, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(indir_D15_cr@reductions[["pca"]]@stdev[indir_D15_cr@reductions[["pca"]]@stdev > 2])
+indir_D15_cr <- RunUMAP(indir_D15_cr, reduction = "pca", dims = 1:num.pcs)
+indir_D15_cr <- FindNeighbors(indir_D15_cr, dims = 1:num.pcs)
+indir_D15_cr <- FindClusters(indir_D15_cr, resolution = .2)
+DimPlot(indir_D15_cr, reduction = "pca", label = TRUE)+NoLegend()
+DimPlot(indir_D15_cr, reduction = "umap", label = TRUE)+NoLegend()
+
+#Annotate
+Idents(indir_D15_cr) <- "seurat_clusters"
+cluster_levels <- c(0,1)
+indir_D15_cr@meta.data$seurat_clusters <- factor(x = Idents(indir_D15_cr), levels = cluster_levels)
+
+Idents(indir_D15_cr) <- "seurat_clusters"
+new.cluster.ids <- c("S2 NCC1", "S2 NCC2")
+Idents(indir_D15_cr) <- plyr::mapvalues(x = Idents(indir_D15_cr), from = cluster_levels, to = new.cluster.ids)
+indir_D15_cr$Subtype <- Idents(indir_D15_cr)
+```
+
+## D22 Subclustering NCCs
+
+```{r D22 Subclustering NCCs}
+Idents(indir_D22_all) <- "Cell.Type"
+DefaultAssay(indir_D22_all) <- "RNA"
+indir_D22_cr <- subset(indir_D22_all, idents = c("S3 NCC"))
+indir_D22_cr <- NormalizeData(indir_D22_cr)
+indir_D22_cr <- FindVariableFeatures(indir_D22_cr)
+indir_D22_cr <- ScaleData(indir_D22_cr, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+indir_D22_cr <- RunPCA(indir_D22_cr)
+ElbowPlot(indir_D22_cr, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(indir_D22_cr@reductions[["pca"]]@stdev[indir_D22_cr@reductions[["pca"]]@stdev > 2])
+indir_D22_cr <- RunUMAP(indir_D22_cr, reduction = "pca", dims = 1:num.pcs)
+indir_D22_cr <- FindNeighbors(indir_D22_cr, dims = 1:num.pcs)
+indir_D22_cr <- FindClusters(indir_D22_cr, resolution = .1)
+DimPlot(indir_D22_cr, reduction = "pca", label = TRUE)+NoLegend()
+DimPlot(indir_D22_cr, reduction = "umap", label = TRUE)+NoLegend()
+VlnPlot(indir_D22_cr, features = "SIX1")
+
+###Cluster 2 trigeminal, cluster 4 mesenchymal
+indir_D22_cr <- subset(indir_D22_cr, idents = c(2,4), invert = TRUE)
+indir_D22_cr <- NormalizeData(indir_D22_cr)
+indir_D22_cr <- FindVariableFeatures(indir_D22_cr)
+indir_D22_cr <- ScaleData(indir_D22_cr, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+indir_D22_cr <- RunPCA(indir_D22_cr)
+ElbowPlot(indir_D22_cr, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(indir_D22_cr@reductions[["pca"]]@stdev[indir_D22_cr@reductions[["pca"]]@stdev > 2])
+indir_D22_cr <- RunUMAP(indir_D22_cr, reduction = "pca", dims = 1:num.pcs)
+indir_D22_cr <- FindNeighbors(indir_D22_cr, dims = 1:num.pcs)
+indir_D22_cr <- FindClusters(indir_D22_cr, resolution = .15)
+DimPlot(indir_D22_cr, reduction = "pca", label = TRUE)+NoLegend()
+DimPlot(indir_D22_cr, reduction = "umap", label = TRUE)+NoLegend()
+
+#Annotate
+Idents(indir_D22_cr) <- "seurat_clusters"
+cluster_levels <- c(0,1,3,2)
+indir_D22_cr@meta.data$seurat_clusters <- factor(x = Idents(indir_D22_cr), levels = cluster_levels)
+
+Idents(indir_D22_cr) <- "seurat_clusters"
+new.cluster.ids <- c("S3 NCC1", "S3 NCC2", "S3 NCC3", "S3 NCC1")
+Idents(indir_D22_cr) <- plyr::mapvalues(x = Idents(indir_D22_cr), from = cluster_levels, to = new.cluster.ids)
+indir_D22_cr$Subtype <- Idents(indir_D22_cr)
+```
+
+## D30 Subclustering NCCs
+
+```{r D30 Subclustering NCCs}
+Idents(indir_D30_all) <- "Cell.Type"
+DefaultAssay(indir_D30_all) <- "RNA"
+indir_D30_cr <- subset(indir_D30_all, idents = c("S4 NCC"))
+indir_D30_cr <- NormalizeData(indir_D30_cr)
+indir_D30_cr <- FindVariableFeatures(indir_D30_cr)
+indir_D30_cr <- ScaleData(indir_D30_cr, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+indir_D30_cr <- RunPCA(indir_D30_cr)
+ElbowPlot(indir_D30_cr, ndims = 30) + geom_hline(yintercept = 3)
+num.pcs <- length(indir_D30_cr@reductions[["pca"]]@stdev[indir_D30_cr@reductions[["pca"]]@stdev > 3])
+indir_D30_cr <- RunUMAP(indir_D30_cr, reduction = "pca", dims = 1:num.pcs)
+indir_D30_cr <- FindNeighbors(indir_D30_cr, dims = 1:num.pcs)
+indir_D30_cr <- FindClusters(indir_D30_cr, resolution = .2)
+DimPlot(indir_D30_cr, reduction = "pca", label = TRUE)+NoLegend()
+DimPlot(indir_D30_cr, reduction = "umap", label = TRUE)+NoLegend()
+
+#Annotate
+Idents(indir_D30_cr) <- "seurat_clusters"
+cluster_levels <- c(0,2,1)
+indir_D30_cr@meta.data$seurat_clusters <- factor(x = Idents(indir_D30_cr), levels = cluster_levels)
+
+Idents(indir_D30_cr) <- "seurat_clusters"
+new.cluster.ids <- c("S4 NCC1", "S4 NCC2", "S4 NCC3")
+Idents(indir_D30_cr) <- plyr::mapvalues(x = Idents(indir_D30_cr), from = cluster_levels, to = new.cluster.ids)
+indir_D30_cr$Subtype <- Idents(indir_D30_cr)
+```
+
+## D41 Subclustering NCCs
+
+```{r D41 Subclustering NCCs}
+Idents(indir_D41_all) <- "Cell.Type"
+DefaultAssay(indir_D41_all) <- "RNA"
+indir_D41_cr <- subset(indir_D41_all, idents = c("S5 NCC"))
+indir_D41_cr <- NormalizeData(indir_D41_cr)
+indir_D41_cr <- FindVariableFeatures(indir_D41_cr)
+indir_D41_cr <- ScaleData(indir_D41_cr, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+indir_D41_cr <- RunPCA(indir_D41_cr)
+ElbowPlot(indir_D41_cr, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(indir_D41_cr@reductions[["pca"]]@stdev[indir_D41_cr@reductions[["pca"]]@stdev > 2])
+indir_D41_cr <- RunUMAP(indir_D41_cr, reduction = "pca", dims = 1:num.pcs)
+indir_D41_cr <- FindNeighbors(indir_D41_cr, dims = 1:num.pcs)
+indir_D41_cr <- FindClusters(indir_D41_cr, resolution = .15)
+DimPlot(indir_D41_cr, reduction = "pca", label = TRUE)+NoLegend()
+DimPlot(indir_D41_cr, reduction = "umap", label = TRUE)+NoLegend()
+
+#Annotate (Based on comparison to Majd. LP Dataset Fig S1F)
+Idents(indir_D41_cr) <- "seurat_clusters"
+cluster_levels <- c(0,1,2)
+indir_D41_cr@meta.data$seurat_clusters <- factor(x = Idents(indir_D41_cr), levels = cluster_levels)
+
+Idents(indir_D41_cr) <- "seurat_clusters"
+new.cluster.ids <- c("Early SCs", "SCPs", "SCPDs")
+Idents(indir_D41_cr) <- plyr::mapvalues(x = Idents(indir_D41_cr), from = cluster_levels, to = new.cluster.ids)
+indir_D41_cr$Subtype <- Idents(indir_D41_cr)
+```
+
+## Primed D15 Subclustering NCCs
+
+```{r Primed D15 Subclustering NCCs}
+Idents(dir_D15_all) <- "Cell.Type"
+DefaultAssay(dir_D15_all) <- "RNA"
+dir_D15_cr <- subset(dir_D15_all, idents = c("Primed Early NCC"))
+dir_D15_cr <- NormalizeData(dir_D15_cr)
+dir_D15_cr <- FindVariableFeatures(dir_D15_cr)
+dir_D15_cr <- ScaleData(dir_D15_cr, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+dir_D15_cr <- RunPCA(dir_D15_cr)
+ElbowPlot(dir_D15_cr, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(dir_D15_cr@reductions[["pca"]]@stdev[dir_D15_cr@reductions[["pca"]]@stdev > 2])
+dir_D15_cr <- RunUMAP(dir_D15_cr, reduction = "pca", dims = 1:num.pcs)
+dir_D15_cr <- FindNeighbors(dir_D15_cr, dims = 1:num.pcs)
+dir_D15_cr <- FindClusters(dir_D15_cr, resolution = .3)
+DimPlot(dir_D15_cr, reduction = "pca", label = TRUE)+NoLegend()
+DimPlot(dir_D15_cr, reduction = "umap", label = TRUE)+NoLegend()
+
+###Clusters 4 is high for  mesenchymal markers, remove
+dir_D15_cr <- subset(dir_D15_cr, idents = 4, invert = TRUE)
+dir_D15_cr <- NormalizeData(dir_D15_cr)
+dir_D15_cr <- FindVariableFeatures(dir_D15_cr)
+dir_D15_cr <- ScaleData(dir_D15_cr, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+dir_D15_cr <- RunPCA(dir_D15_cr)
+ElbowPlot(dir_D15_cr, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(dir_D15_cr@reductions[["pca"]]@stdev[dir_D15_cr@reductions[["pca"]]@stdev > 2])
+dir_D15_cr <- RunUMAP(dir_D15_cr, reduction = "pca", dims = 1:num.pcs)
+dir_D15_cr <- FindNeighbors(dir_D15_cr, dims = 1:num.pcs)
+dir_D15_cr <- FindClusters(dir_D15_cr, resolution = .3)
+DimPlot(dir_D15_cr, reduction = "pca", label = TRUE)+NoLegend()
+DimPlot(dir_D15_cr, reduction = "umap", label = TRUE)+NoLegend()
+
+#Annotate
+Idents(dir_D15_cr) <- "seurat_clusters"
+cluster_levels <- c(0,1)
+dir_D15_cr@meta.data$seurat_clusters <- factor(x = Idents(dir_D15_cr), levels = cluster_levels)
+
+Idents(dir_D15_cr) <- "seurat_clusters"
+new.cluster.ids <- c("Primed S2 NCC1", "Primed S2 NCC2")
+Idents(dir_D15_cr) <- plyr::mapvalues(x = Idents(dir_D15_cr), from = cluster_levels, to = new.cluster.ids)
+dir_D15_cr$Subtype <- Idents(dir_D15_cr)
+```
+
+## Merge T1 and T2 Melanocytes
+
+```{r Merge T1 and T2 Melanocytes}
+DefaultAssay(dir_D30_all) <- "RNA"
+DefaultAssay(indir_D59_all) <- "RNA"
+mature.melanocytes <- merge(dir_D30_all, indir_D59_all)
+mature.melanocytes <- NormalizeData(mature.melanocytes)
+mature.melanocytes <- FindVariableFeatures(mature.melanocytes, nfeatures = 3000)
+mature.melanocytes <- ScaleData(mature.melanocytes, vars.to.regress = c("novelty.score", "S.Score", "G2M.Score", "percent.ribo"))
+mature.melanocytes <- RunPCA(mature.melanocytes)
+ElbowPlot(mature.melanocytes, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(mature.melanocytes@reductions[["pca"]]@stdev[mature.melanocytes@reductions[["pca"]]@stdev > 2])
+mature.melanocytes <- RunUMAP(mature.melanocytes, reduction = "pca", dims = 1:num.pcs)
+mature.melanocytes <- FindNeighbors(mature.melanocytes, dims = 1:num.pcs)
+mature.melanocytes <- FindClusters(mature.melanocytes, resolution = .1)
+
+DimPlot(mature.melanocytes, reduction = "pca", label = TRUE) + theme(legend.position = "none")
+DimPlot(mature.melanocytes, reduction = "umap", label = TRUE) + theme(legend.position = "none")
+```
+

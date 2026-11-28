@@ -1,0 +1,54 @@
+---
+title: "Pipeline 05 | Monocle3 pseudotime"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+Monocle3 run independently on each dataset.
+
+```{r Monocle Pipeline}
+library(monocle3)
+datasets <- c("D6_all", "indir_D15_cr", "indir_D22_cr", "indir_D30_cr")
+dims.number <- c(45, 23, 13, 23)
+
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  exprs <- GetAssayData(object = seur_obj, assay = "alra")
+  cells <- colnames(GetAssayData(object = seur_obj))
+  exprs_mat <- exprs[,match(cells, colnames(exprs))]
+  pheno.data = seur_obj@meta.data
+  genes <- data.frame(gene_short_name = rownames(exprs_mat))
+  rownames(genes) <- rownames(exprs_mat)
+
+  # Make CellDataSet object
+  cds <- new_cell_data_set(as(exprs_mat,"sparseMatrix"),
+                         cell_metadata = pheno.data,
+                         gene_metadata = genes)
+
+
+  ## Step 1: Normalize and pre-process the data
+  cds <- preprocess_cds(cds, num_dim = dims.number[i], norm_method = "none")
+  plot_pc_variance_explained(cds)
+
+  ## Step 2: Remove batch effects with cell alignment
+  cds <- align_cds(cds, alignment_group = "Phase")
+
+  ## Step 3: Reduce the dimensions using UMAP
+  cds <- reduce_dimension(cds)
+
+  ## Step 4: Cluster the cells
+  cds <- cluster_cells(cds, resolution = .0004)
+
+  ## Step 5: Learn a graph
+  cds <- learn_graph(cds)
+
+  ## Step 6: Order cells
+  cds <- order_cells(cds)
+  saveRDS(cds, file = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/", datasets[i], "_monocle3.RDS"))
+}
+```
+

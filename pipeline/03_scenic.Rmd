@@ -1,0 +1,73 @@
+---
+title: "Pipeline 03 | SCENIC transcription factor activity"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+SCENIC run independently on each dataset.
+
+```{r Scenic Pipeline}
+library(SCENIC)
+setwd(dir = "/Users/fattahilab/Desktop/Manuscript Figures")
+datasets <- c("D6_all", "indir_D15_cr", "indir_D22_cr", "indir_D30_cr", "indir_D41_cr", "indir_D59_cr", "dir_D30_cr", "full.dataset")
+for(i in 1:length(datasets)){
+  dir.create(datasets[i])
+  seur_obj <- get(datasets[i])
+  
+  #get counts matrix and metadata for input
+  seur_obj.exprMat <- as.matrix(GetAssayData(seur_obj, assay = "alra", slot = "data")) # normalized data matrix
+  seur_obj.cellInfo <- seur_obj@meta.data
+  seur_obj.cellInfo <- data.frame(seur_obj.cellInfo)
+  cbind(table(seur_obj.cellInfo$Subtype))
+  dir.create(paste0(datasets[1], "/int"))
+  saveRDS(seur_obj.cellInfo, file=paste0(datasets[i], "/int/", datasets[i], ".cellInfo.Rds"))
+
+  org <- "hgnc" # or mgi, or dmel
+  dbDir <- "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/SCENIC/cisTarget_databases" # RcisTarget databases location
+  myDatasetTitle <- paste0("SCENIC", datasets[i]) # choose a name for your analysis
+  data(defaultDbNames)
+  dbs <- defaultDbNames[[org]]
+  seur_obj.scenicOptions <- initializeScenic(org=org, dbDir=dbDir, dbs=dbs, datasetTitle=myDatasetTitle, nCores=10) 
+
+  # Modify if needed
+  seur_obj.scenicOptions@inputDatasetInfo$cellInfo <- paste0(datasets[i], "/int/", datasets[i], ".cellInfo.Rds")
+  #seur_obj.scenicOptions@inputDatasetInfo$colVars <- paste0(datasets[i], "/int/", datasets[i], ".colVars.Rds")
+  # Databases:
+  # seur_obj.scenicOptions@settings$dbs <- c("mm9-5kb-mc8nr"="mm9-tss-centered-5kb-10species.mc8nr.feather")
+  # seur_obj.scenicOptions@settings$db_mcVersion <- "v8"
+
+  # Save to use at a later time...
+  saveRDS(seur_obj.scenicOptions, file=paste0(datasets[i], "/int/", datasets[i], ".scenicOptions.RDS"))
+
+  # (Adjust minimum values according to your dataset)
+  seur_obj.genesKept <- geneFiltering(seur_obj.exprMat, scenicOptions=seur_obj.scenicOptions,
+                           minCountsPerGene=3*.01*ncol(seur_obj.exprMat),
+                           minSamples=ncol(seur_obj.exprMat)*.01)
+
+  seur_obj.exprMat_filtered <- seur_obj.exprMat[seur_obj.genesKept, ]
+  dim(seur_obj.exprMat)
+
+  runCorrelation(seur_obj.exprMat_filtered, seur_obj.scenicOptions)
+
+  # Optional: add log (if it is not logged/normalized already)
+  #exprMat_filtered <- log2(exprMat_filtered+1) 
+
+  # Run GENIE3
+  runGenie3(seur_obj.exprMat_filtered, seur_obj.scenicOptions)
+
+  seur_obj.scenicOptions@settings$verbose <- TRUE
+  seur_obj.scenicOptions@settings$nCores <- 10
+  seur_obj.scenicOptions@settings$seed <- 123
+
+  seur_obj.scenicOptions <- runSCENIC_1_coexNetwork2modules(seur_obj.scenicOptions)
+  seur_obj.scenicOptions <- runSCENIC_2_createRegulons(seur_obj.scenicOptions)
+  seur_obj.scenicOptions <- runSCENIC_3_scoreCells(seur_obj.scenicOptions, seur_obj.exprMat, skipHeatmap = TRUE)
+
+  saveRDS(seur_obj.scenicOptions, file=paste0(datasets[i], "/int/", datasets[i], ".scenicOptions.RDS")) # To save status
+}
+```
+

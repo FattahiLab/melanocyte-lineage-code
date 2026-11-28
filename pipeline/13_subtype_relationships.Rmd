@@ -1,0 +1,1033 @@
+---
+title: "hPSC NCC-to-melanocyte reference: subtype relationships within and between timepoints"
+author: "Ryan Samuel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+# Purpose
+
+Build the most complete evidence base we can for how NCC-lineage subtypes
+relate to each other, **within** each collection and **between**
+consecutive collections, and turn it into `allowed_transitions.csv` for
+`pipeline/14_trajectory_scFates_moscot.Rmd` (which masks its moscot ancestry edges
+with it).
+
+Methods are chosen so that they fail in different ways. A transition that
+several of them agree on is unlikely to be an artefact of any one.
+
+| | method | what it uses | depends on labels? | depends on integration? |
+|---|---|---|---|---|
+| A | Signature scoring (AUCell, revision method) | within-timepoint marker contrasts | yes (defines signatures) | no |
+| B | MetaNeighbor-style AUROC | variable genes, cell-cell rank correlation | only to group cells | no |
+| C | kNN mapping | label-free scVI v2 latent | only to tally neighbours | yes |
+| D | cNMF gene programs | programs learned per timepoint without labels, matched by gene weights | only to summarise usage | no |
+| E | moscot optimal transport | scVI v2 latent and a per-pair PCA | only to summarise | latent: yes; pair PCA: no |
+| F | Within-timepoint structure | PAGA, scFates trees, program sharing | only to summarise | no (one sample at a time) |
+
+The label-free scVI v2 latent is used for C, E and F instead of scANVI v2,
+because scANVI was trained with these labels and pulls same-labelled cells
+of different timepoints together (T1 progenitors at D15/D22, T2 progenitors
+at D22/D30), which would make those matches partly circular.
+
+Similarity (A to D) says which states *resemble* each other; transport (E)
+models *ancestry*. Across the media switches (D30 to D41, D41 to D59) the
+closest match need not be the ancestor, so an allowed transition always
+needs transport support. Only lineage barcoding could settle ancestry
+directly.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 10, fig.height = 7)
+```
+
+# 0. Parameters
+
+```{r params}
+library(Seurat)
+library(Matrix)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(reticulate)
+
+PY_PATH <- "/sadra/fattahilab/ryan/mtools/miniconda3/envs/mel_ref/bin/python"
+use_python(PY_PATH, required = TRUE)
+
+IN_DIR  <- "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/integration_S5"
+OUT_DIR <- file.path(IN_DIR, "pair_matching")
+dir.create(OUT_DIR, showWarnings = FALSE, recursive = TRUE)
+
+# Functions from the enteric glia revision notebook (unchanged)
+source("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/melanoma_scFates/cluster_matching_functions.R")
+
+SEURAT_RDS <- file.path(IN_DIR, "hPSC_melanocyte_reference_seurat.rds")
+H5AD       <- file.path(IN_DIR, "hPSC_melanocyte_reference_all.h5ad")
+TECH_GENES <- file.path(IN_DIR, "T1T2_DEGs_overlapping_D15_technical_signature.csv")
+LABEL      <- "lineage_state"
+REP        <- "X_scVI_v2"     # label-free latent for kNN mapping, moscot and within-timepoint graphs
+
+NCC_LINEAGE <- c("uncommitted_S2", "uncommitted_S3", "uncommitted_S4",
+                 "T1_progenitor", "T2_progenitor", "glial_progenitor",
+                 "S5_hub", "mature_SC", "T1_mel", "T2_mel")
+CNMF_K_CHOICE_DEFAULT <- list(dir_D15_all = 9, indir_D22_all = 8, dir_D30_all = 8,
+                              indir_D30_all = 7, indir_D41_all = 8, indir_D59_all = 7)  # from the first run's k plots
+RUN_TAG <- "ncc_only"   # caches live in IN_DIR/pair_matching, so a new IN_DIR starts clean
+
+# A. signatures
+HOLDOUT          <- TRUE   # build on half of each subtype, calibrate on the other half
+NORMALIZE        <- "ratio"
+SIG_MIN_LOG2FC   <- 0.25
+SIG_MIN_PCT_DIFF <- 0.1
+MIN_SIG_GENES    <- 20
+# B. AUROC
+MAX_CELLS_AUROC  <- Inf
+# C. kNN
+KNN_K            <- 30
+# D. cNMF
+CNMF_K_MIN <- 4; CNMF_K_MAX <- 12   # programs per timepoint to test
+CNMF_N_ITER    <- 50                # NMF replicates per k (100 in the cNMF paper; 50 is a reasonable start)
+CNMF_N_HVG     <- 2000
+CNMF_WORKERS   <- 8                 # parallel factorisation processes
+CNMF_DENSITY   <- 0.1               # outlier filter for consensus spectra
+CNMF_K_CHOICE  <- CNMF_K_CHOICE_DEFAULT   # per-collection k; recheck against the k-selection plots
+PROG_TOP_GENES <- 100               # genes per program used to compare programs/subtypes
+PROG_R_MATCH   <- 0.3               # program-program correlation to call a match
+SEED <- 1
+
+# Collections in time order; consecutive pairs plus the D15 control
+SAMPLE_INFO <- tibble::tribble(
+  ~sample,          ~short,       ~day, ~protocol,
+  "dir_D15_all",    "dD15",       15,   "dir",
+  "indir_D15_all",  "iD15",       15,   "indir",
+  "indir_D22_all",  "D22",        22,   "indir",
+  "dir_D30_all",    "dD30",       30,   "dir",
+  "indir_D30_all",  "iD30",       30,   "indir",
+  "indir_D41_all",  "D41",        41,   "indir",
+  "indir_D59_all",  "D59",        59,   "indir")
+PAIRS <- tibble::tribble(
+  ~pair,                 ~earlier,          ~later,            ~type,
+  "indir D15 > D22",     "indir_D15_all",   "indir_D22_all",   "transition",
+  "D22 > indir D30",     "indir_D22_all",   "indir_D30_all",   "transition",
+  "dir D15 > dir D30",   "dir_D15_all",     "dir_D30_all",     "transition",
+  "indir D30 > D41",     "indir_D30_all",   "indir_D41_all",   "transition",
+  "D41 > D59",           "indir_D41_all",   "indir_D59_all",   "transition",
+  "dir D15 = indir D15", "dir_D15_all",     "indir_D15_all",   "control")
+```
+
+# 1. Data
+
+NCC-lineage cells only. Off-target cells dilute every NCC signature with
+generic NCC-vs-non-NCC genes, and populations that disappear over the time
+course (placode, CNS precursor, non-neural ectoderm) force transport to
+send their mass into NCC subtypes. The dir D15 vs indir D15 pair is the
+positive control throughout.
+
+```{r load}
+ref <- readRDS(SEURAT_RDS)
+ref$label <- as.character(ref[[LABEL, drop = TRUE]])
+ref <- subset(ref, cells = colnames(ref)[ref$label %in% NCC_LINEAGE])
+tp <- SplitObject(ref, split.by = "sample")
+tp <- lapply(tp, function(x) { x <- NormalizeData(x, verbose = FALSE); Idents(x) <- "label"; x })
+rm(ref); gc(verbose = FALSE)
+
+tech_genes <- if (file.exists(TECH_GENES)) read.csv(TECH_GENES)$gene else character(0)
+cat("D15 library-effect genes excluded from signatures:", length(tech_genes), "\n")
+sapply(tp, function(x) table(x$label))
+```
+
+```{python py_load}
+import os, sys, subprocess
+import numpy as np, pandas as pd, scanpy as sc, anndata as ad
+import matplotlib.pyplot as plt
+
+LABEL, REP, OUT = r.LABEL, r.REP, r.OUT_DIR
+adata = sc.read_h5ad(r.H5AD)
+adata = adata[adata.obs[LABEL].isin(list(r.NCC_LINEAGE))].copy()
+adata.obs[LABEL] = adata.obs[LABEL].astype(str)
+assert REP in adata.obsm, f"{REP} not in the h5ad; re-save notebook 01 after the v2 retrain"
+pairs = pd.DataFrame(r.PAIRS)
+samples = list(pd.DataFrame(r.SAMPLE_INFO)["sample"])
+print(adata)
+```
+
+# 2. A: signature scoring (revision method)
+
+Each subtype's signature is defined against the other subtypes of its own
+timepoint, with ribosomal, mitochondrial, cell cycle, heat shock,
+immediate-early and D15 library-effect genes excluded. Thresholds are
+looser than in the glia revision (closely related states), and any subtype
+under `MIN_SIG_GENES` is topped up with its next-best significant markers.
+Single-population collections (dir D30, D59) get a T1-vs-T2 melanocyte
+endpoint signature instead. FindAllMarkers results and the train/test split
+are cached and reused if thresholds change.
+
+```{r signatures}
+top_up <- function(S, n = MIN_SIG_GENES, max.p.adj = 0.05) {
+  m <- S$markers
+  for (k in unique(m$cluster)) {
+    have <- if (is.null(S$signatures[[k]])) character(0) else S$signatures[[k]]
+    if (length(have) >= n) next
+    cand <- m[m$cluster == k & m$p_val_adj < max.p.adj & m$avg_log2FC > 0 & m$excluded == "", ]
+    genes <- unique(c(have, cand$gene[order(-cand$rank.score)]))
+    if (!length(genes)) { message(k, ": no significant markers at all, left without a signature"); next }
+    S$signatures[[k]] <- head(genes, n)
+    message(k, ": topped up from ", length(have), " to ", length(S$signatures[[k]]), " genes")
+  }
+  S$signatures <- S$signatures[intersect(unique(m$cluster), names(S$signatures))]
+  S
+}
+
+build_timepoint_signatures <- function(obj, group = "label", holdout = HOLDOUT, seed = SEED,
+                                       exclude.genes = tech_genes, prev = NULL) {
+  if (!is.null(prev)) {
+    train <- prev$train; test <- prev$test; markers <- prev$S$markers
+  } else {
+    set.seed(seed)
+    grp <- obj[[group, drop = TRUE]]
+    if (holdout) {
+      train <- unlist(lapply(split(colnames(obj), grp), function(x) sample(x, floor(length(x) / 2))))
+      test  <- setdiff(colnames(obj), train)
+    } else train <- test <- colnames(obj)
+    markers <- NULL
+  }
+  S <- reference.signatures(if (is.null(markers)) subset(obj, cells = train) else NULL,
+                            if (is.null(markers)) group else NULL, markers.df = markers,
+                            max.genes = Inf, max.cells.per.ident = Inf, exclusive = FALSE,
+                            min.log2FC = SIG_MIN_LOG2FC, min.pct.diff = SIG_MIN_PCT_DIFF,
+                            exclude.genes = exclude.genes, seed = seed)
+  S <- top_up(S)
+  cal <- signature.reference.calibration(subset(obj, cells = test), S, reference.grouping = group,
+                                         method = "AUCell", max.cells.per.group = Inf, seed = seed)
+  list(S = S, cal = cal, train = train, test = test)
+}
+
+SIG_TAG      <- paste0(RUN_TAG, "_lfc", SIG_MIN_LOG2FC, "_pd", SIG_MIN_PCT_DIFF, "_min", MIN_SIG_GENES)
+sig_file     <- file.path(OUT_DIR, paste0("timepoint_signatures_", SIG_TAG, ".rds"))
+markers_file <- file.path(OUT_DIR, paste0("timepoint_signatures_", RUN_TAG, ".rds"))
+
+if (file.exists(sig_file)) {
+  SIGS <- readRDS(sig_file)
+} else {
+  prev <- if (file.exists(markers_file)) readRDS(markers_file) else NULL
+  multi <- names(tp)[sapply(tp, function(x) length(unique(x$label)) >= 2)]
+  SIGS <- lapply(setNames(multi, multi), function(s) {
+    message("\n== ", s); build_timepoint_signatures(tp[[s]], prev = prev[[s]]) })
+  mel <- merge(tp$dir_D30_all, tp$indir_D59_all)
+  mel <- JoinLayers(NormalizeData(mel, verbose = FALSE))
+  message("\n== melanocyte endpoints (T1 vs T2)")
+  SIGS$endpoint <- build_timepoint_signatures(mel, prev = prev$endpoint)
+  if (is.null(prev)) saveRDS(SIGS, markers_file)
+  saveRDS(SIGS, sig_file)
+}
+sapply(SIGS, function(x) lengths(x$S$signatures))
+# self must exceed base for every signature; flag any that don't
+bad <- unlist(lapply(names(SIGS), function(s) { c <- SIGS[[s]]$cal; k <- names(c$self)[c$self <= c$base]
+  if (length(k)) paste0(s, ": ", k) }))
+if (length(bad)) warning("Signatures whose own cells don't outscore others: ", paste(bad, collapse = ", "))
+```
+
+Scoring across each pair. **Forward**: earlier signatures in later
+subtypes. **Backward**: later signatures in earlier subtypes (endpoint
+signature for the melanocyte collections). 1 = scores like the subtype the
+signature came from.
+
+```{r sig_scoring}
+score_means <- function(query, sig, group = "label") {
+  q <- cluster.signature.scoring(query, signatures = sig$S, method = "AUCell", plot = FALSE)
+  cols <- q@misc$signature_columns_by_method$AUCell
+  sc <- q@meta.data[, unname(cols), drop = FALSE]; colnames(sc) <- names(cols)
+  g <- as.character(q[[group, drop = TRUE]])
+  M <- t(do.call(rbind, lapply(split(sc, g), colMeans)))          # signatures x query groups
+  normalize.signature.means(M, sig$cal, NORMALIZE)
+}
+to_long <- function(M, row_name, col_name, value_name) {
+  d <- as.data.frame(as.table(M), stringsAsFactors = FALSE)
+  setNames(d, c(row_name, col_name, value_name))
+}
+endpoint_for <- c(dir_D30_all = "T1_mel", indir_D59_all = "T2_mel")
+
+sig_long <- bind_rows(lapply(seq_len(nrow(PAIRS)), function(i) {
+  p <- PAIRS[i, ]; E <- p$earlier; L <- p$later
+  fwd <- if (E %in% names(SIGS)) to_long(score_means(tp[[L]], SIGS[[E]]), "earlier_label", "later_label", "sig_fwd") else NULL
+  bwd <- if (L %in% names(SIGS)) {
+    to_long(score_means(tp[[E]], SIGS[[L]]), "later_label", "earlier_label", "sig_bwd")
+  } else if (L %in% names(endpoint_for)) {
+    to_long(score_means(tp[[E]], SIGS$endpoint), "later_label", "earlier_label", "sig_bwd") %>%
+      filter(later_label == endpoint_for[[L]])
+  } else NULL
+  out <- if (is.null(fwd)) bwd else if (is.null(bwd)) fwd else full_join(fwd, bwd, by = c("earlier_label", "later_label"))
+  mutate(out, pair = p$pair)
+}))
+write.csv(sig_long, file.path(OUT_DIR, paste0("A_signature_scores_", RUN_TAG, ".csv")), row.names = FALSE)
+
+# Within-timepoint signature cross-scores (held-out cells of each subtype on all signatures of
+# its own timepoint): an intra-timepoint similarity, used in section 7
+sig_intra <- bind_rows(lapply(setdiff(names(SIGS), "endpoint"), function(s) {
+  q <- subset(tp[[s]], cells = SIGS[[s]]$test)
+  to_long(score_means(q, SIGS[[s]]), "signature", "subtype", "score") %>% mutate(sample = s)
+}))
+```
+
+```{r sig_plots, fig.width=16, fig.height=14}
+sig_long %>%
+  pivot_longer(c(sig_fwd, sig_bwd), names_to = "direction", values_to = "score") %>%
+  filter(!is.na(score)) %>%
+  mutate(direction = recode(direction, sig_fwd = "earlier signatures in later cells",
+                            sig_bwd = "later signatures in earlier cells")) %>%
+  ggplot(aes(later_label, earlier_label, fill = score)) +
+  geom_tile(colour = "white") + geom_text(aes(label = sprintf("%.2f", score)), size = 2.6) +
+  scale_fill_gradient2(low = "#2b5c8a", mid = "white", high = "#b2182b", midpoint = 0.5, limits = c(0, NA)) +
+  facet_wrap(~ pair + direction, scales = "free", ncol = 4) +
+  labs(x = "later subtype", y = "earlier subtype", fill = paste0("score\n(", NORMALIZE, ")")) +
+  theme_minimal(base_size = 9) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+# 3. B: MetaNeighbor-style AUROC
+
+Only for pairs where both collections have at least two subtypes.
+
+```{r auroc}
+auroc_file <- file.path(OUT_DIR, paste0("auroc_pairs_", RUN_TAG, ".rds"))
+if (file.exists(auroc_file)) {
+  AUROC <- readRDS(auroc_file)
+} else {
+  AUROC <- list()
+  for (i in seq_len(nrow(PAIRS))) {
+    p <- PAIRS[i, ]
+    if (length(unique(tp[[p$later]]$label)) < 2 || length(unique(tp[[p$earlier]]$label)) < 2) next
+    message("\n== ", p$pair)
+    AUROC[[p$pair]] <- cluster.similarity(list(earlier = tp[[p$earlier]], later = tp[[p$later]]),
+                                          cluster.cols = "label", method = "auroc",
+                                          max.cells = MAX_CELLS_AUROC, n.boot = 100, seed = SEED)
+  }
+  saveRDS(AUROC, auroc_file)
+}
+auroc_long <- bind_rows(lapply(names(AUROC), function(nm) {
+  AUROC[[nm]]$long %>%
+    transmute(pair = nm, earlier_label = cluster_a, later_label = cluster_b,
+              auroc = score, auroc_reciprocal = reciprocal_best,
+              auroc_boot_reciprocal = boot_reciprocal_freq)
+}))
+write.csv(auroc_long, file.path(OUT_DIR, paste0("B_auroc_", RUN_TAG, ".csv")), row.names = FALSE)
+```
+
+```{r auroc_plots, fig.width=16, fig.height=10}
+for (nm in names(AUROC)) print(plot_cluster_similarity(AUROC[[nm]]) + ggtitle(nm))
+```
+
+# 4. C: kNN mapping in the label-free latent
+
+For every cell, its `KNN_K` nearest cells in the other collection, tallied
+by subtype and divided by that subtype's share of the collection, so 1 =
+chance and large populations don't win by size. Both directions:
+
+* `later->earlier`: which earlier subtypes do the later cells sit next to?
+* `earlier->later`: which later subtypes do the earlier cells sit next to?
+
+```{python knn}
+from sklearn.neighbors import NearestNeighbors
+K = int(r.KNN_K)
+
+def knn_map(query, ref):
+    q, rf = adata[adata.obs["sample"] == query], adata[adata.obs["sample"] == ref]
+    idx = NearestNeighbors(n_neighbors=K).fit(rf.obsm[REP]).kneighbors(q.obsm[REP], return_distance=False)
+    d = pd.DataFrame({"query_label": np.repeat(q.obs[LABEL].values, K),
+                      "ref_label": rf.obs[LABEL].values[idx].ravel()})
+    share = pd.crosstab(d.query_label, d.ref_label, normalize="index")
+    freq = rf.obs[LABEL].value_counts(normalize=True)
+    return share, share / freq[share.columns].values
+
+rows = []
+for _, p in pairs.iterrows():
+    for direction, (qry, rf) in {"later->earlier": (p.later, p.earlier),
+                                 "earlier->later": (p.earlier, p.later)}.items():
+        share, enr = knn_map(qry, rf)
+        for nm, M in [("share", share), ("enrichment", enr)]:
+            M = M.copy(); M.index.name, M.columns.name = "query_label", "ref_label"
+            m = M.stack().rename("value").reset_index()
+            m["pair"], m["direction"], m["measure"] = p.pair, direction, nm
+            rows.append(m)
+knn_long = pd.concat(rows, ignore_index=True)
+knn_long.to_csv(f"{OUT}/C_knn_{r.RUN_TAG}.csv", index=False)
+```
+
+```{r knn_plots, fig.width=16, fig.height=16}
+knn_long <- py$knn_long
+knn_long %>% filter(measure == "enrichment") %>%
+  ggplot(aes(ref_label, query_label, fill = log2(pmax(value, 0.05)))) +
+  geom_tile(colour = "white") + geom_text(aes(label = sprintf("%.1f", value)), size = 2.4) +
+  scale_fill_gradient2(low = "#2b5c8a", mid = "white", high = "#b2182b", midpoint = 0, name = "log2\nenrichment") +
+  facet_wrap(~ pair + direction, scales = "free", ncol = 4) +
+  labs(x = "neighbour subtype", y = "query subtype") +
+  theme_minimal(base_size = 8) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+# 5. D: cNMF gene programs
+
+Consensus NMF is run on each collection separately (raw counts, no labels),
+learning gene programs and each cell's usage of them. Programs are then
+compared across collections by the correlation of their gene weights
+(z-scored within each collection, so batch and depth don't enter), which
+gives three things:
+
+1. **Program persistence**: which programs at one collection continue at
+   the next, and which start or stop (e.g. whether the D30 glial progenitor
+   program carries on).
+2. **Program families**: programs linked across collections by reciprocal
+   best matches, named by their shared top genes.
+3. **Program-based subtype similarity** (the evidence line used in the
+   consensus): each subtype is represented by its usage-weighted program
+   profile (a gene vector), and subtype profiles are correlated across
+   collections.
+
+Factorisation runs as separate processes through the `cnmf` command (more
+robust than multiprocessing inside reticulate) and is cached. Expect
+roughly 10 to 40 minutes per collection with 8 workers. The automatic
+choice of k is the most stable one; override per collection with
+`CNMF_K_CHOICE` after looking at the k-selection plots.
+
+```{python cnmf_run}
+from cnmf import cNMF
+CNMF_DIR = f"{OUT}/cnmf"
+os.makedirs(CNMF_DIR, exist_ok=True)
+K_GRID = list(range(int(r.CNMF_K_MIN), int(r.CNMF_K_MAX) + 1))
+W = int(r.CNMF_WORKERS)
+CNMF_CLI = os.path.join(os.path.dirname(r.PY_PATH), "cnmf")
+env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
+
+def stats_path(s): return os.path.join(CNMF_DIR, s, f"{s}.k_selection_stats.df.npz")
+
+for s in samples:
+    if os.path.exists(stats_path(s)):
+        print(s, ": factorisation cached"); continue
+    a = adata[adata.obs["sample"] == s]
+    cnt = ad.AnnData(X=a.layers["counts"].copy(), obs=a.obs[[LABEL]].copy(), var=pd.DataFrame(index=a.var_names))
+    sc.pp.filter_genes(cnt, min_cells=10)
+    sc.pp.filter_cells(cnt, min_counts=1)
+    fn = os.path.join(CNMF_DIR, f"{s}_counts.h5ad"); cnt.write_h5ad(fn)
+    c = cNMF(output_dir=CNMF_DIR, name=s)
+    c.prepare(counts_fn=fn, components=K_GRID, n_iter=int(r.CNMF_N_ITER), seed=14,
+              num_highvar_genes=int(r.CNMF_N_HVG))
+    procs = [subprocess.Popen([CNMF_CLI, "factorize", "--output-dir", CNMF_DIR, "--name", s,
+                               "--worker-index", str(w), "--total-workers", str(W)], env=env)
+             for w in range(W)]
+    codes = [p.wait() for p in procs]
+    if any(codes): raise RuntimeError(f"{s}: cnmf factorize failed (exit codes {codes})")
+    c.combine()
+    c.k_selection_plot(close_fig=True)
+    print(s, ": factorised")
+```
+
+```{python cnmf_k, fig.width=16, fig.height=8}
+def load_stats(s):
+    with np.load(stats_path(s), allow_pickle=True) as f:
+        return pd.DataFrame(**f)
+
+k_stats = {s: load_stats(s) for s in samples}
+fig, axs = plt.subplots(2, 4, figsize=(16, 7)); axs = axs.ravel()
+K_USED = {}
+for ax, s in zip(axs, samples):
+    st = k_stats[s].astype(float).sort_values("k")
+    ax.plot(st.k, st.silhouette, "o-", c="#2b5c8a"); ax.set_ylabel("stability", color="#2b5c8a")
+    ax2 = ax.twinx(); ax2.plot(st.k, st.prediction_error, "o-", c="#b2182b"); ax2.set_ylabel("error", color="#b2182b")
+    k_auto = int(st.k.iloc[int(np.argmax(st.silhouette.values))])
+    K_USED[s] = int(dict(r.CNMF_K_CHOICE).get(s, k_auto))
+    ax.axvline(K_USED[s], ls="--", c="grey"); ax.set_title(f"{s}: k = {K_USED[s]}"); ax.set_xlabel("k")
+plt.tight_layout(); plt.show()
+print("k used:", K_USED)
+```
+
+```{python cnmf_consensus}
+DENS = float(r.CNMF_DENSITY)
+PROG = {}
+for s in samples:
+    c = cNMF(output_dir=CNMF_DIR, name=s)
+    k = K_USED[s]
+    usage_file = c.paths["consensus_usages__txt"] % (k, str(DENS).replace(".", "_"))
+    if not os.path.exists(usage_file):
+        c.consensus(k=k, density_threshold=DENS, show_clustering=False, close_clustergram_fig=True)
+    usage, scores, tpm, top = c.load_results(K=k, density_threshold=DENS, n_top_genes=int(r.PROG_TOP_GENES))
+    names = [f"{dict(zip(r.SAMPLE_INFO['sample'], r.SAMPLE_INFO['short']))[s]}_P{j}" for j in usage.columns]
+    usage.columns = names; scores.columns = names; top.columns = names
+    usage = usage.reindex(adata.obs_names[adata.obs["sample"] == s])
+    PROG[s] = dict(usage=usage, scores=scores, top=top)
+    print(s, ":", k, "programs |", ", ".join(f"{n}: {'/'.join(top[n][:3])}" for n in names))
+```
+
+```{python cnmf_match}
+import networkx as nx
+
+def prog_corr(sa, sb, n_top=int(r.PROG_TOP_GENES)):
+    A, B = PROG[sa]["scores"], PROG[sb]["scores"]
+    genes = set()
+    for S in (A, B):
+        for c_ in S.columns: genes |= set(S[c_].sort_values(ascending=False).index[:n_top])
+    genes = sorted(genes & set(A.index) & set(B.index))
+    C = np.corrcoef(A.loc[genes].T.values, B.loc[genes].T.values)[:A.shape[1], A.shape[1]:]
+    return pd.DataFrame(C, index=A.columns, columns=B.columns)
+
+# 1. Program-program correlation and persistence for every pair (control included)
+pc_rows, persist_rows, edges = [], [], []
+for _, p in pairs.iterrows():
+    C = prog_corr(p.earlier, p.later)
+    C.index.name, C.columns.name = "earlier_program", "later_program"
+    m = C.stack().rename("r").reset_index()
+    m["pair"] = p.pair; pc_rows.append(m)
+    best_l, best_e = C.idxmax(axis=1), C.idxmax(axis=0)
+    for e_ in C.index:
+        persist_rows.append(dict(pair=p.pair, earlier_program=e_, best_later=best_l[e_],
+                                 r=round(C.loc[e_, best_l[e_]], 3),
+                                 reciprocal=best_e[best_l[e_]] == e_,
+                                 status="continues" if C.loc[e_, best_l[e_]] >= r.PROG_R_MATCH else "ends",
+                                 top_genes="/".join(PROG[p.earlier]["top"][e_][:8])))
+        if best_e[best_l[e_]] == e_ and C.loc[e_, best_l[e_]] >= r.PROG_R_MATCH:
+            edges.append((e_, best_l[e_], C.loc[e_, best_l[e_]]))
+prog_corr_long = pd.concat(pc_rows, ignore_index=True)
+persistence = pd.DataFrame(persist_rows)
+
+# 2. Families = connected components of reciprocal matches; named by the members' common top genes
+G = nx.Graph(); G.add_weighted_edges_from(edges)
+for s in samples: G.add_nodes_from(PROG[s]["scores"].columns)
+fam_rows = []
+for i, comp in enumerate(sorted(nx.connected_components(G), key=len, reverse=True), 1):
+    comp = sorted(comp)
+    owner = {n: next(s for s in samples if n in PROG[s]["scores"].columns) for n in comp}
+    z = pd.concat([PROG[owner[n]]["scores"][n] for n in comp], axis=1).mean(axis=1, skipna=True)
+    fam = f"F{i:02d} " + "/".join(z.sort_values(ascending=False).index[:3])
+    fam_rows += [dict(program=n, sample=owner[n], family=fam, n_members=len(comp)) for n in comp]
+families = pd.DataFrame(fam_rows)
+
+prog_corr_long.to_csv(f"{OUT}/D_program_correlation_{r.RUN_TAG}.csv", index=False)
+persistence.to_csv(f"{OUT}/D_program_persistence_{r.RUN_TAG}.csv", index=False)
+families.to_csv(f"{OUT}/D_program_families_{r.RUN_TAG}.csv", index=False)
+print(persistence.sort_values(["pair", "r"]).to_string(index=False))
+```
+
+```{python cnmf_subtypes}
+# 3. Subtype usage and program-based subtype similarity
+use_rows, sub_profiles = [], {}
+for s in samples:
+    U = PROG[s]["usage"].copy()
+    U[LABEL] = adata.obs.loc[U.index, LABEL].values
+    mu = U.groupby(LABEL).mean()
+    mu.index.name, mu.columns.name = "subtype", "program"
+    m = mu.stack().rename("usage").reset_index(); m["sample"] = s
+    use_rows.append(m)
+    sub_profiles[s] = mu @ PROG[s]["scores"].T            # subtypes x genes, usage-weighted program profile
+
+prog_usage = pd.concat(use_rows, ignore_index=True).merge(families[["program", "family"]], on="program", how="left")
+prog_usage.to_csv(f"{OUT}/D_program_usage_by_subtype_{r.RUN_TAG}.csv", index=False)
+
+def top_genes_union(s, n=int(r.PROG_TOP_GENES)):
+    S = PROG[s]["scores"]; g = set()
+    for c_ in S.columns: g |= set(S[c_].sort_values(ascending=False).index[:n])
+    return g
+
+sim_rows = []
+for _, p in pairs.iterrows():
+    A, B = sub_profiles[p.earlier], sub_profiles[p.later]
+    genes = sorted((top_genes_union(p.earlier) | top_genes_union(p.later)) & set(A.columns) & set(B.columns))
+    C = np.corrcoef(A[genes].values, B[genes].values)[:A.shape[0], A.shape[0]:]
+    M_ = pd.DataFrame(C, index=list(A.index), columns=list(B.index))
+    M_.index.name, M_.columns.name = "earlier_label", "later_label"
+    m = M_.stack().rename("prog_r").reset_index(); m["pair"] = p.pair
+    sim_rows.append(m)
+prog_sim = pd.concat(sim_rows, ignore_index=True)
+prog_sim.to_csv(f"{OUT}/D_program_subtype_similarity_{r.RUN_TAG}.csv", index=False)
+
+# within-timepoint program sharing between subtypes (used in section 7): cosine similarity of the
+# subtypes' mean usage vectors (1 = use the same programs in the same proportions). Raw usage, not the
+# z-scored profiles above, which are deviations from the timepoint mean and mirror each other within it.
+intra_prog = []
+for s in samples:
+    U = PROG[s]["usage"].copy(); U[LABEL] = adata.obs.loc[U.index, LABEL].values
+    mu = U.groupby(LABEL).mean()
+    if mu.shape[0] < 2: continue
+    V = mu.values / np.linalg.norm(mu.values, axis=1, keepdims=True)
+    C = pd.DataFrame(V @ V.T, index=list(mu.index), columns=list(mu.index))
+    C.index.name, C.columns.name = "label_a", "label_b"
+    C = C.stack().rename("prog_r").reset_index(); C["sample"] = s
+    intra_prog.append(C[C.label_a < C.label_b])
+intra_prog = pd.concat(intra_prog, ignore_index=True)
+```
+
+```{r cnmf_plots, fig.width=16, fig.height=12}
+prog_usage <- py$prog_usage
+prog_usage %>%
+  mutate(sample = factor(sample, SAMPLE_INFO$sample),
+         program_lab = paste0(program, "  [", sub(" .*", "", family), "]")) %>%
+  ggplot(aes(program_lab, subtype, fill = usage)) + geom_tile(colour = "white") +
+  geom_text(aes(label = ifelse(usage >= 0.05, sprintf("%.2f", usage), "")), size = 2.2) +
+  scale_fill_gradient(low = "white", high = "#b2182b") +
+  facet_wrap(~ sample, scales = "free", ncol = 4) +
+  labs(x = "program [family]", y = NULL, title = "Mean program usage per subtype") +
+  theme_minimal(base_size = 8) + theme(axis.text.x = element_text(angle = 60, hjust = 1))
+
+fams <- py$families
+cat("Program families spanning more than one collection:\n")
+fams %>% filter(n_members > 1) %>% group_by(family) %>%
+  summarise(programs = paste(program, collapse = ", "), .groups = "drop") %>% print(n = Inf)
+
+py$prog_sim %>%
+  ggplot(aes(later_label, earlier_label, fill = prog_r)) + geom_tile(colour = "white") +
+  geom_text(aes(label = sprintf("%.2f", prog_r)), size = 2.6) +
+  scale_fill_gradient2(low = "#2b5c8a", mid = "white", high = "#b2182b", midpoint = 0) +
+  facet_wrap(~ pair, scales = "free", ncol = 4) +
+  labs(x = "later subtype", y = "earlier subtype", fill = "program-profile\ncorrelation") +
+  theme_minimal(base_size = 9) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+# 6. E: moscot optimal transport
+
+Each pair is solved on its own (earlier = time 0, later = time 1), with
+proliferation/apoptosis priors and unbalanced marginals, once in the
+label-free scVI v2 latent and once in a PCA of that pair alone (which keeps
+the batch difference, so it's a check that the latent result isn't produced
+by the integration, not a better answer on its own).
+
+```{python moscot_pairs}
+from moscot.problems.time import TemporalProblem
+
+def pair_pca(a, n_hvg=2000, n_pcs=30):
+    b = a.copy()
+    sc.pp.highly_variable_genes(b, flavor="seurat_v3", layer="counts", n_top_genes=n_hvg)
+    b = b[:, b.var.highly_variable].copy()
+    sc.pp.scale(b, max_value=10)
+    sc.tl.pca(b, n_comps=n_pcs, random_state=0)
+    return b.obsm["X_pca"]
+
+ot_file = f"{OUT}/E_moscot_{r.RUN_TAG}.csv"
+if os.path.exists(ot_file):
+    ot_long = pd.read_csv(ot_file)
+else:
+    rows = []
+    for _, p in pairs[pairs["type"] == "transition"].iterrows():
+        a = adata[adata.obs["sample"].isin([p.earlier, p.later])].copy()
+        a.obs["tpair"] = np.where(a.obs["sample"] == p.earlier, 0.0, 1.0)
+        a.obs[LABEL] = a.obs[LABEL].astype("category")
+        a.obsm["X_pairpca"] = pair_pca(a)
+        for space, rep in [("latent", REP), ("pairpca", "X_pairpca")]:
+            tpb = TemporalProblem(a)
+            tpb = tpb.score_genes_for_marginals(gene_set_proliferation="human", gene_set_apoptosis="human")
+            tpb = tpb.prepare(time_key="tpair", joint_attr=rep)
+            tpb = tpb.solve(epsilon=1e-3, tau_a=0.95, scale_cost="mean")
+            for fwd in (True, False):
+                ct = tpb.cell_transition(source=0.0, target=1.0, source_groups=LABEL, target_groups=LABEL,
+                                         forward=fwd, key_added=None)
+                ct = ct.copy(); ct.index.name, ct.columns.name = "earlier_label", "later_label"
+                d = ct.stack().rename("value").reset_index()
+                d[["earlier_label", "later_label"]] = d[["earlier_label", "later_label"]].astype(str)
+                d["pair"], d["space"] = p.pair, space
+                d["direction"] = "descendants" if fwd else "ancestors"
+                rows.append(d)
+        print("done:", p.pair)
+    ot_long = pd.concat(rows, ignore_index=True)
+    ot_long.to_csv(ot_file, index=False)
+```
+
+```{r ot_plots, fig.width=16, fig.height=16}
+ot_long <- py$ot_long
+ggplot(ot_long, aes(later_label, earlier_label, fill = value)) +
+  geom_tile(colour = "white") + geom_text(aes(label = sprintf("%.2f", value)), size = 2.4) +
+  scale_fill_viridis_c(limits = c(0, 1)) +
+  facet_wrap(~ pair + direction + space, scales = "free", ncol = 4) +
+  labs(x = "later subtype", y = "earlier subtype",
+       fill = "descendants: rows sum to 1\nancestors: columns sum to 1") +
+  theme_minimal(base_size = 8) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+# 7. F: relationships within each timepoint
+
+Three label-independent views of how the subtypes of one collection relate,
+each computed on that collection alone (no batch involved):
+
+* **PAGA connectivity** on the scVI v2 kNN graph (0 = no more connected
+  than chance, 1 = fully connected).
+* **Program sharing**: cosine similarity of the subtypes' mean program
+  usage (from section 5; 1 = same programs in the same proportions).
+* **Signature cross-scores**: held-out cells of each subtype scored on the
+  other subtypes' signatures (from section 2).
+
+Plus an **ordering** per collection: diffusion pseudotime from the root
+cells, and PAGA's spanning tree as the subtype graph. The root is set by
+label, except D41, where it's the D41 cells most similar to D30 cells; the
+composition of those entry cells is printed. (Principal trees were tried
+here and dropped: with 2-4 subtypes per collection they fitted noise.)
+
+```{python intra_paga}
+paga_rows = []
+for s in samples:
+    a = adata[adata.obs["sample"] == s].copy()
+    if a.obs[LABEL].nunique() < 2: continue
+    a.obs[LABEL] = a.obs[LABEL].astype("category")
+    sc.pp.neighbors(a, use_rep=REP, n_neighbors=30, random_state=0)
+    cats = list(a.obs[LABEL].cat.categories)
+    try:
+        sc.tl.paga(a, groups=LABEL)
+        conn = a.uns["paga"]["connectivities"].toarray()
+    except ValueError:                       # igraph fails when no two subtypes share any kNN edge
+        print(f"{s}: no kNN edges between subtypes, PAGA connectivity set to 0")
+        conn = np.zeros((len(cats), len(cats)))
+    C = pd.DataFrame(conn, index=cats, columns=cats)
+    C.index.name, C.columns.name = "label_a", "label_b"
+    m = C.stack().rename("paga").reset_index(); m["sample"] = s
+    paga_rows.append(m[m.label_a < m.label_b])
+intra_paga = pd.concat(paga_rows, ignore_index=True)
+```
+
+```{python within_tp, fig.width=15, fig.height=4.5}
+# Within-timepoint ordering and subtype graph: diffusion pseudotime (DPT) from the root cells plus
+# PAGA's connectivity and spanning tree. (Principal trees were dropped here: with 2-4 subtypes and
+# mostly blob-shaped structure per timepoint they fitted noise or collapsed.)
+ROOTS = {"dir_D15_all": "uncommitted_S2", "indir_D15_all": "uncommitted_S2",
+         "indir_D22_all": "uncommitted_S3", "indir_D30_all": "uncommitted_S4",
+         "indir_D41_all": "closest_to_previous"}
+PREVIOUS = {"indir_D41_all": "indir_D30_all"}
+ENTRY_FRAC = 0.05
+
+order_rows, tree_edges, entry_rows = [], [], []
+for s, root_rule in ROOTS.items():
+    a = adata[adata.obs["sample"] == s].copy()
+    a.obs[LABEL] = a.obs[LABEL].astype("category")
+    cats = list(a.obs[LABEL].cat.categories)
+    sc.pp.neighbors(a, use_rep=REP, n_neighbors=30, random_state=0)
+    sc.tl.diffmap(a, n_comps=10)
+
+    if root_rule == "closest_to_previous":
+        prev = adata[adata.obs["sample"] == PREVIOUS[s]]
+        d = NearestNeighbors(n_neighbors=1).fit(prev.obsm[REP]).kneighbors(a.obsm[REP])[0].ravel()
+        entry = d <= np.quantile(d, ENTRY_FRAC)
+        comp = a.obs.loc[entry, LABEL].value_counts(normalize=True)
+        print(f"\n{s}: entry cells (closest {ENTRY_FRAC:.0%} to {PREVIOUS[s]}) by subtype:\n{comp.round(2).to_string()}")
+        entry_rows += [dict(sample=s, subtype=k_, share=v_) for k_, v_ in comp.items()]
+    else:
+        entry = (a.obs[LABEL] == root_rule).values
+    # root cell: the medoid of the root group in diffusion space (its most typical cell). Picking an
+    # extreme cell instead can land on a stray root-labelled cell inside another subtype's tail.
+    D = a.obsm["X_diffmap"][:, 1:]
+    De = D[entry]
+    a.uns["iroot"] = int(np.where(entry)[0][np.argmin(np.linalg.norm(De - np.median(De, axis=0), axis=1))])
+    sc.tl.dpt(a)
+
+    med = a.obs.groupby(LABEL, observed=True)["dpt_pseudotime"].agg(["median", "size"]).reset_index()
+    med.columns = ["subtype", "median_dpt", "n_cells"]; med["sample"] = s
+    order_rows.append(med)
+
+    paga_ok = len(cats) > 1
+    if paga_ok:
+        try:
+            sc.tl.paga(a, groups=LABEL)
+            T = a.uns["paga"]["connectivities_tree"].toarray()
+            C = a.uns["paga"]["connectivities"].toarray()
+            for i, j in zip(*np.nonzero(np.triu(T + T.T))):
+                tree_edges.append(dict(sample=s, label_a=cats[i], label_b=cats[j], paga=C[i, j]))
+        except ValueError:
+            paga_ok = False
+            print(f"{s}: no kNN edges between subtypes, no PAGA graph")
+    print(f"\n== {s} | {a.n_obs} cells | root: {root_rule}")
+    print(med.sort_values("median_dpt").round(3).to_string(index=False))
+
+    sc.tl.umap(a, random_state=0)
+    fig, axs = plt.subplots(1, 3, figsize=(15, 4.5))
+    sc.pl.umap(a, color=LABEL, ax=axs[0], show=False, title=f"{s}: subtype")
+    sc.pl.umap(a, color="dpt_pseudotime", ax=axs[1], show=False, title="diffusion pseudotime")
+    if paga_ok:
+        mdpt = med.set_index("subtype")["median_dpt"]
+        sc.pl.paga(a, color=LABEL, threshold=0.05, ax=axs[2], show=False, frameon=False, colorbar=False,
+                   labels=[f"{c}\n(DPT {mdpt[c]:.2f})" for c in cats], fontsize=8, fontoutline=2,
+                   node_size_scale=1.5, title="PAGA (edge width = connectivity)")
+        axs[2].margins(0.25)
+    else:
+        axs[2].axis("off")
+    plt.tight_layout(); plt.show()
+
+tree_order = pd.concat(order_rows, ignore_index=True)
+paga_tree = pd.DataFrame(tree_edges)
+entry_comp = pd.DataFrame(entry_rows)
+tree_order.to_csv(f"{OUT}/F_within_dpt_order_{r.RUN_TAG}.csv", index=False)
+paga_tree.to_csv(f"{OUT}/F_within_paga_tree_{r.RUN_TAG}.csv", index=False)
+```
+
+```{r intra_table, fig.width=16, fig.height=9}
+sig_intra_sym <- sig_intra %>% filter(signature != subtype) %>%
+  mutate(label_a = pmin(signature, subtype), label_b = pmax(signature, subtype)) %>%
+  group_by(sample, label_a, label_b) %>% summarise(sig_cross = mean(score), .groups = "drop")
+
+intra <- py$intra_paga %>%
+  full_join(py$intra_prog, by = c("sample", "label_a", "label_b")) %>%
+  full_join(sig_intra_sym, by = c("sample", "label_a", "label_b")) %>%
+  mutate(sample = factor(sample, SAMPLE_INFO$sample)) %>% arrange(sample, desc(paga))
+write.csv(intra, file.path(OUT_DIR, "F_within_timepoint_relationships.csv"), row.names = FALSE)
+print(tibble::as_tibble(intra) %>% mutate(across(where(is.numeric), ~ round(.x, 2))), n = Inf)
+
+intra %>% pivot_longer(c(paga, prog_r, sig_cross), names_to = "measure", values_to = "value") %>%
+  filter(!is.na(value)) %>%
+  ggplot(aes(label_b, label_a, fill = value)) + geom_tile(colour = "white") +
+  geom_text(aes(label = sprintf("%.2f", value)), size = 2.4) +
+  scale_fill_gradient2(low = "#2b5c8a", mid = "white", high = "#b2182b", midpoint = 0.3) +
+  facet_grid(measure ~ sample, scales = "free") +
+  labs(x = NULL, y = NULL, title = "Within-timepoint subtype relationships") +
+  theme_minimal(base_size = 8) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+# 8. Consensus between timepoints
+
+Each evidence line becomes a flag per earlier-subtype to later-subtype
+combination. Signature, kNN and program flags compare candidates on **one
+scale** (within one signature, one query subtype, or one later subtype):
+the D15 control showed that calibrated scores of different signatures
+aren't comparable when library depth differs. Near-ties count as best.
+
+| flag | true when |
+|---|---|
+| `f_sig_fwd` | of all later subtypes, this one scores highest on the earlier subtype's signature |
+| `f_sig_bwd` | of all earlier subtypes, this one scores highest on the later subtype's signature |
+| `f_auroc` | reciprocal best AUROC match, AUROC ≥ `AUROC_MIN` |
+| `f_knn_bwd` | later cells' neighbours are enriched ≥ `KNN_MIN` for this earlier subtype |
+| `f_knn_fwd` | earlier cells' neighbours are enriched ≥ `KNN_MIN` for this later subtype |
+| `f_prog` | program-profile correlation ≥ `PROG_R_MIN` and best (within `PROG_TOL`) for the later or earlier subtype |
+| `f_ot_latent` | ≥ `OT_MIN` of the earlier subtype's descendants go here (scVI v2 latent) |
+| `f_ot_pca` | same, in the pair PCA |
+| `f_ot_anc` | ≥ `OT_MIN` of the later subtype's ancestors come from here, or ≥ `OT_ENRICH_MIN` times what this subtype's size predicts (latent) |
+
+**Single-population later collections** (dir D30, D59): descendant shares
+and forward kNN enrichment are trivially 1 and set to NA; candidates are
+compared across earlier subtypes instead. The T2-vs-T1 endpoint signature
+is not used as backward evidence for D41 to D59 (it's enriched for
+SCP/glial genes T2 melanocytes keep, so in D41 it measures glial-ness).
+
+An allowed transition needs **transport support** (any `f_ot_*`), at least
+`MIN_SUPPORT` flags, and at least `MIN_FRAC` of the available flags.
+
+```{r consensus}
+AUROC_MIN   <- 0.70
+KNN_MIN     <- 1.5
+PROG_R_MIN  <- 0.3
+PROG_TOL    <- 0.05
+OT_MIN      <- 0.15
+OT_ENRICH_MIN <- 1.5   # or: ancestry share at least 1.5x the earlier subtype's share of its collection
+SIG_TOL     <- 0.05
+MIN_SUPPORT <- 3
+MIN_FRAC    <- 0.4
+NO_ENDPOINT_BWD <- c("D41 > D59")
+
+near_best <- function(x, tol) if (all(is.na(x))) rep(NA, length(x)) else x >= max(x, na.rm = TRUE) - tol
+
+ot_w <- ot_long %>%
+  mutate(key = paste0("ot_", direction, "_", space)) %>%
+  select(pair, earlier_label, later_label, key, value) %>%
+  pivot_wider(names_from = key, values_from = value)
+knn_w <- knn_long %>% filter(measure == "enrichment") %>%
+  mutate(earlier_label = if_else(direction == "later->earlier", ref_label, query_label),
+         later_label   = if_else(direction == "later->earlier", query_label, ref_label),
+         key = if_else(direction == "later->earlier", "knn_bwd", "knn_fwd")) %>%
+  select(pair, earlier_label, later_label, key, value) %>%
+  pivot_wider(names_from = key, values_from = value)
+
+# ancestry relative to size: share of a later subtype's ancestry from an earlier subtype, divided by that
+# earlier subtype's share of its collection (raw shares favour large populations)
+size_e <- bind_rows(lapply(names(tp), function(s)
+  as.data.frame(prop.table(table(tp[[s]]$label)), stringsAsFactors = FALSE) %>%
+    setNames(c("earlier_label", "earlier_share")) %>% mutate(earlier_sample = s)))
+ot_w <- ot_w %>%
+  left_join(PAIRS %>% select(pair, earlier_sample = earlier), by = "pair") %>%
+  left_join(size_e, by = c("earlier_sample", "earlier_label")) %>%
+  mutate(ot_anc_enrich = ot_ancestors_latent / earlier_share) %>%
+  select(-earlier_sample)
+
+ev <- ot_w %>%
+  left_join(sig_long,   by = c("pair", "earlier_label", "later_label")) %>%
+  left_join(auroc_long, by = c("pair", "earlier_label", "later_label")) %>%
+  left_join(knn_w,      by = c("pair", "earlier_label", "later_label")) %>%
+  left_join(py$prog_sim, by = c("pair", "earlier_label", "later_label")) %>%
+  group_by(pair) %>% mutate(single_later = n_distinct(later_label) == 1) %>%
+  group_by(pair, earlier_label) %>%
+  mutate(sig_fwd_within = near_best(sig_fwd, SIG_TOL),
+         prog_best_e    = near_best(prog_r, PROG_TOL)) %>%
+  group_by(pair, later_label) %>%
+  mutate(sig_fwd_across = near_best(sig_fwd, SIG_TOL),
+         f_sig_bwd      = near_best(sig_bwd, SIG_TOL),
+         prog_best_l    = near_best(prog_r, PROG_TOL)) %>%
+  ungroup() %>%
+  mutate(f_sig_fwd   = if_else(single_later, sig_fwd_across, sig_fwd_within),
+         f_sig_bwd   = if_else(pair %in% NO_ENDPOINT_BWD, NA, f_sig_bwd),
+         f_auroc     = if_else(is.na(auroc), NA, auroc_reciprocal & auroc >= AUROC_MIN),
+         f_knn_bwd   = knn_bwd >= KNN_MIN,
+         f_knn_fwd   = if_else(single_later, NA, knn_fwd >= KNN_MIN),
+         f_prog      = prog_r >= PROG_R_MIN & (coalesce(prog_best_l, FALSE) |
+                                                 (!single_later & coalesce(prog_best_e, FALSE))),
+         f_ot_latent = if_else(single_later, NA, ot_descendants_latent  >= OT_MIN),
+         f_ot_pca    = if_else(single_later, NA, ot_descendants_pairpca >= OT_MIN),
+         f_ot_anc    = ot_ancestors_latent >= OT_MIN | ot_anc_enrich >= OT_ENRICH_MIN & ot_ancestors_latent >= 0.05) %>%
+  select(-sig_fwd_within, -sig_fwd_across, -prog_best_e, -prog_best_l)
+
+flags <- c("f_sig_fwd", "f_sig_bwd", "f_auroc", "f_knn_bwd", "f_knn_fwd", "f_prog",
+           "f_ot_latent", "f_ot_pca", "f_ot_anc")
+ev$n_support   <- rowSums(ev[, flags] == TRUE, na.rm = TRUE)
+ev$n_available <- rowSums(!is.na(ev[, flags]))
+ev$transport   <- with(ev, coalesce(f_ot_latent, FALSE) | coalesce(f_ot_pca, FALSE) | coalesce(f_ot_anc, FALSE))
+ev$similarity_support <- rowSums(ev[, setdiff(flags, c("f_ot_latent", "f_ot_pca", "f_ot_anc"))] == TRUE, na.rm = TRUE)
+ev$allowed_auto <- with(ev, transport & n_support >= MIN_SUPPORT & n_support / pmax(n_available, 1) >= MIN_FRAC)
+
+ev <- ev %>% left_join(PAIRS %>% select(pair, earlier_sample = earlier, later_sample = later), by = "pair")
+ev %>% filter(allowed_auto) %>%
+  select(pair, earlier_label, later_label, n_support, n_available, similarity_support,
+         ot_descendants_latent, ot_ancestors_latent, knn_bwd, prog_r, sig_fwd, sig_bwd, auroc) %>%
+  arrange(factor(pair, PAIRS$pair), desc(n_support)) %>%
+  mutate(across(where(is.numeric), ~ round(.x, 2))) %>% print(n = Inf)
+```
+
+## Manual overrides
+
+Every override needs a reason, which goes into the methods. `allowed = TRUE`
+adds a transition, `FALSE` blocks one.
+
+```{r overrides}
+OVERRIDES <- tibble::tribble(
+  ~pair, ~earlier_label, ~later_label, ~allowed, ~reason,
+  "D22 > indir D30", "T1_progenitor", "glial_progenitor", FALSE, "no indir D30 T1 progenitor counterpart; descendant flags forced by transport, ancestry and kNN near zero",
+  "D22 > indir D30", "T1_progenitor", "uncommitted_S4",   FALSE, "no indir D30 T1 progenitor counterpart; descendant flags forced by transport, ancestry and kNN near zero",
+  "D41 > D59", "S5_hub",    "T2_mel", TRUE,  "96% of T2_mel ancestry and highest signature match (0.85); S5 hub is ~98% of D41 NCC-lineage cells, so size-relative flags can't exceed ~1",
+  "D41 > D59", "mature_SC", "T2_mel", FALSE, "4% of T2_mel ancestry, program correlation 0.01, signature 0.29; kNN enrichment reflects glial genes retained by T2 melanocytes"
+)
+
+final <- ev %>%
+  left_join(OVERRIDES, by = c("pair", "earlier_label", "later_label")) %>%
+  mutate(allowed = coalesce(allowed, allowed_auto),
+         reason  = if_else(is.na(reason), if_else(allowed_auto, "auto", ""), reason))
+write.csv(final, file.path(OUT_DIR, "allowed_transitions.csv"), row.names = FALSE)
+cat("Written:", file.path(OUT_DIR, "allowed_transitions.csv"), "|",
+    sum(final$allowed), "allowed of", nrow(final), "subtype pairs\n")
+```
+
+```{r consensus_plot, fig.width=16, fig.height=12}
+ggplot(final, aes(later_label, earlier_label)) +
+  geom_tile(aes(fill = n_support / pmax(n_available, 1)), colour = "white") +
+  geom_tile(data = filter(final, allowed), fill = NA, colour = "black", linewidth = 0.8) +
+  geom_text(aes(label = paste0(n_support, "/", n_available, if_else(transport, "", "\nno OT"))), size = 2.4) +
+  scale_fill_gradient(low = "grey95", high = "#b2182b", limits = c(0, 1), name = "share of\nflags met") +
+  facet_wrap(~ pair, scales = "free", ncol = 3) +
+  labs(x = "later subtype", y = "earlier subtype", title = "Evidence per transition (black outline = allowed)") +
+  theme_minimal(base_size = 9) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+# which evidence lines drive each allowed call
+final %>% filter(allowed) %>%
+  pivot_longer(all_of(flags), names_to = "flag", values_to = "met") %>%
+  mutate(met = factor(case_when(is.na(met) ~ "n/a", met ~ "yes", TRUE ~ "no"), c("yes", "no", "n/a")),
+         row = paste(pair, ":", earlier_label, ">", later_label),
+         flag = factor(flag, flags)) %>%
+  ggplot(aes(flag, row, fill = met)) + geom_tile(colour = "white") +
+  scale_fill_manual(values = c(yes = "#b2182b", no = "grey85", `n/a` = "white")) +
+  labs(x = NULL, y = NULL, title = "Flags behind each allowed transition") +
+  theme_minimal(base_size = 8) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+# 9. Relationship map
+
+All subtypes in one picture: collections placed by day (dir collections
+above), allowed transitions as solid lines (width = share of flags met),
+within-timepoint PAGA connections ≥ `PAGA_SHOW` as dashed grey arcs.
+
+```{r relationship_map, fig.width=16, fig.height=9}
+PAGA_SHOW <- 0.2
+nodes <- bind_rows(lapply(names(tp), function(s) {
+  tibble(sample = s, label = sort(unique(tp[[s]]$label)), n = as.vector(table(tp[[s]]$label)[sort(unique(tp[[s]]$label))]))
+})) %>% left_join(SAMPLE_INFO, by = "sample") %>%
+  group_by(sample) %>% mutate(y = seq_along(label) - (n() + 1) / 2 + if_else(protocol == "dir", 4.5, 0)) %>% ungroup()
+
+inter <- final %>% filter(allowed) %>%
+  left_join(nodes %>% select(earlier_sample = sample, earlier_label = label, x = day, y), by = c("earlier_sample", "earlier_label")) %>%
+  left_join(nodes %>% select(later_sample = sample, later_label = label, xend = day, yend = y), by = c("later_sample", "later_label")) %>%
+  mutate(strength = n_support / pmax(n_available, 1))
+intra_e <- intra %>% filter(!is.na(paga), paga >= PAGA_SHOW) %>% mutate(sample = as.character(sample)) %>%
+  left_join(nodes %>% select(sample, label_a = label, x = day, y), by = c("sample", "label_a")) %>%
+  left_join(nodes %>% select(sample, label_b = label, yend = y), by = c("sample", "label_b"))
+
+ggplot() +
+  geom_curve(data = intra_e, aes(x = x, y = y, xend = x, yend = yend), curvature = 0.4,
+             linetype = "dashed", colour = "grey55", linewidth = 0.4) +
+  geom_segment(data = inter, aes(x = x, y = y, xend = xend, yend = yend, linewidth = strength, colour = strength),
+               alpha = 0.8, lineend = "round") +
+  geom_point(data = nodes, aes(day, y, size = n), fill = "white", colour = "black", shape = 21) +
+  geom_text(data = nodes, aes(day, y, label = label), size = 2.8, vjust = -1.3) +
+  scale_linewidth(range = c(0.3, 2.5), name = "share of\nflags met") +
+  scale_colour_gradient(low = "#e6a1a1", high = "#8b0000", guide = "none") +
+  scale_size(range = c(2, 7), name = "cells") +
+  scale_x_continuous(breaks = unique(SAMPLE_INFO$day), labels = paste0("D", unique(SAMPLE_INFO$day))) +
+  labs(x = NULL, y = NULL, title = "Subtype relationship map",
+       subtitle = "solid: allowed transitions between collections; dashed: PAGA connections within a collection; dir collections drawn above") +
+  theme_minimal(base_size = 10) + theme(axis.text.y = element_blank(), panel.grid = element_blank())
+```
+
+# 10. Open questions, side by side
+
+```{r focus}
+focus <- function(pr, earlier = NULL, later = NULL) {
+  final %>% filter(pair == pr,
+                   is.null(earlier) | earlier_label %in% earlier,
+                   is.null(later) | later_label %in% later) %>%
+    select(earlier_label, later_label, sig_fwd, sig_bwd, auroc, knn_bwd, knn_fwd, prog_r,
+           ot_descendants_latent, ot_descendants_pairpca, ot_ancestors_latent, ot_anc_enrich,
+           n_support, n_available, allowed) %>%
+    mutate(across(where(is.numeric), ~ round(.x, 2)))
+}
+# D15 to D22 and D30: where T1 and T2 progenitors come from
+focus("indir D15 > D22"); focus("D22 > indir D30")
+# Source of the D41 hub: T2 progenitors (model a) vs uncommitted S4 (model b); fate of glial progenitors
+focus("indir D30 > D41")
+# What feeds T2 melanocytes from D41 (S5 hub vs mature SC)
+focus("D41 > D59")
+# D41 internal order and entry point
+py$entry_comp
+py$tree_order %>% filter(sample == "indir_D41_all") %>% arrange(median_dpt)
+py$paga_tree %>% filter(sample == "indir_D41_all")
+# Does the D30 glial progenitor program continue into D41?
+py$persistence %>% filter(pair == "indir D30 > D41") %>% arrange(desc(r))
+```
+
+Reading the D30 to D41 rows against the two models:
+
+* **(a) T2 progenitors seed the hub**: the `T2_progenitor` row sends most
+  descendants into the hub subtypes, those subtypes' ancestors and kNN
+  neighbours come mainly from `T2_progenitor`, and the program families
+  shared between D30 and D41 are the ones T2 progenitors use most.
+* **(b) uncommitted S4 seeds the hub**: the same evidence points to
+  `uncommitted_S4` instead, with `T2_progenitor` a smaller parallel source.
+
+# 11. Marker follow-ups
+
+Targeted checks from earlier reviews: whether the D30 glial progenitor
+program persists into D41, and the pigmentation vs glial profile of the
+D41 subtypes.
+
+```{r markers, fig.width=12, fig.height=6}
+g   <- SIGS$indir_D30_all$S$signatures$glial_progenitor
+obj <- merge(tp$indir_D30_all, tp$indir_D41_all)
+obj <- JoinLayers(NormalizeData(obj, verbose = FALSE))
+obj$grp <- paste(sub("_all$", "", obj$sample), obj$label)
+X   <- LayerData(obj, layer = "data")
+avg <- sapply(split(colnames(obj), obj$grp), function(cc) Matrix::rowMeans(X[g, cc, drop = FALSE]))
+src  <- avg[, "indir_D30 glial_progenitor"]
+d41  <- avg[, grep("^indir_D41", colnames(avg)), drop = FALSE]
+kept <- apply(d41, 1, max) >= 0.5 * src
+cat("Glial progenitor signature genes:", length(g), "| still expressed at D41:", sum(kept),
+    "| switched off:", sum(!kept), "\n")
+print(table(colnames(d41)[apply(d41[kept, , drop = FALSE], 1, which.max)]))
+round(avg[intersect(c("LGI4", "GJB1", "COL9A3", "PTN", "MIA", "SPP1", "HEY2", "LEF1"), rownames(avg)), ], 2)
+
+hub <- intersect(c("SOX10", "SOX2", "SOX8", "ERBB3", "PLP1", "MPZ", "POU3F1", "CDH19", "GAP43",
+                   "S100B", "FABP7", "DHH", "NGFR", "MITF"), rownames(obj))
+DotPlot(obj, features = hub, group.by = "grp") + RotatedAxis()
+DotPlot(tp$indir_D41_all, features = c("MITF", "DCT", "PMEL", "TYR", "TYRP1", "MLANA", "KIT", "EDNRB",
+                                       "SOX10", "SOX2", "FOXD3", "POU3F1", "PLP1", "MPZ"),
+        group.by = "label") + RotatedAxis()
+```
+
+```{r session}
+sessionInfo()
+```

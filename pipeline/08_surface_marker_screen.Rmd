@@ -1,0 +1,522 @@
+---
+title: "Pipeline 08 | Surface marker screen image processing"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+Image quantification for the T1/T2 surface antigen screen. Results are reported
+in Supplementary Table 1 and plotted as Figure S5K.
+
+## Plate image quantification
+
+```{r Surface screen image quantification}
+library(EBImage)
+library(ggrepel)
+library(magick)
+library(ggplot2)
+library(tiff)
+library(ggpubr)
+library(gridBase)
+library(gridExtra)
+library(lmerTest)
+library(lme4)
+library(nlme)
+library(stringr)
+
+plate_map <- read.csv(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Surface_Marker_Library_Plates_Layouts.csv")
+
+screen.files <- list.files("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/")
+screen.files <- screen.files[grep(".txt", screen.files)]
+
+SM.screen <- read.csv(file = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/", screen.files[1]), sep = "\t", skip = 4)
+
+for(i in 2:length(screen.files)){
+  temp <- read.csv(file = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/", screen.files[i]), sep = "\t", skip = 4)
+  SM.screen <- rbind(SM.screen, temp)
+}
+
+SM.screen$T_Type <- NA
+SM.screen$T_Type[which(SM.screen$MEASUREMENT.SET.ID %in% c(44:47))] <- "T1"
+SM.screen$T_Type[which(SM.screen$MEASUREMENT.SET.ID %in% c(48:51))] <- "T2"
+
+SM.screen$Well.Name <- sub("(\\w)0(\\d)", "\\1\\2", SM.screen$Well.Name)
+
+SM.screen$Plate <- NA
+SM.screen$Plate[which(SM.screen$MEASUREMENT.SET.ID %in% c(45,48))] <- "1"
+SM.screen$Plate[which(SM.screen$MEASUREMENT.SET.ID %in% c(44,49))] <- "2"
+SM.screen$Plate[which(SM.screen$MEASUREMENT.SET.ID %in% c(46,50))] <- "3"
+SM.screen$Plate[which(SM.screen$MEASUREMENT.SET.ID %in% c(47,51))] <- "4"
+
+plates <- unique(SM.screen$Plate)
+wells <- unique(SM.screen$Well.Name)
+
+SM.screen$Cat.. <- NA
+SM.screen$Clone <- NA
+SM.screen$Description <- NA
+SM.screen$Isotype <- NA
+
+for(i in 1:length(plates)){
+  for(j in 1:length(wells)){
+    SM.screen[which(SM.screen$Plate == plates[i] & SM.screen$Well.Name == wells[j]), c(11:14)] <- plate_map[which(plate_map$Plate == plates[i] & plate_map$Well == wells[j]),3:6]
+  }
+}
+
+SM.screen$Melanocyte_Area <- SM.screen$Cell..WGG.Total.Area_Sum..RMS.Surface.Marker.Library.
+SM.screen$Surface_Marker_Area <- SM.screen$Cell..Surface_Marker.Total.Area_Sum..RMS.Surface.Marker.Library.
+SM.screen$Surface_Marker_IntIntensity <- SM.screen$Cell..Surface_Marker.Integrated.Intensity_Sum..RMS.Surface.Marker.Library.
+SM.screen$Surface_Marker_AvgIntensity <- SM.screen$Cell..Surface_Marker.Average.Intensity_Sum..RMS.Surface.Marker.Library.
+
+SM.screen <- SM.screen[,-c(5:8)]
+
+SM.screen$Surface_Marker_Area[is.na(SM.screen$Surface_Marker_Area)] <- 0
+SM.screen$Surface_Marker_IntIntensity[is.na(SM.screen$Surface_Marker_IntIntensity)] <- 0
+SM.screen$Surface_Marker_AvgIntensity[is.na(SM.screen$Surface_Marker_AvgIntensity)] <- 0
+
+SM.screen$SM_Percent_Pos <- round((SM.screen$Surface_Marker_Area/SM.screen$Melanocyte_Area)*100, digits = 2)
+
+SM.screen$Positivity <- SM.screen$Surface_Marker_IntIntensity*(SM.screen$SM_Percent_Pos/100)
+
+plates <- unique(SM.screen$Plate.ID)
+wells <- unique(SM.screen$Well.Name)
+
+
+SM.screen$Positivity_Avg <- NA
+SM.screen$Positivity_SD <- NA
+
+SM.screen$SM_Percent_Pos_Avg <- NA
+SM.screen$SM_Percent_Pos_SD <- NA
+
+SM.screen$Surface_Marker_IntIntensity_Avg <- NA
+SM.screen$Surface_Marker_IntIntensity_SD <- NA
+
+SM.screen$Surface_Marker_AvgIntensity_Avg <- NA
+SM.screen$Surface_Marker_AvgIntensity_SD <- NA
+
+for(i in 1:length(plates)){
+  for(j in 1:length(wells)){
+      SM.screen$Positivity_Avg[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])] <- mean(SM.screen$Positivity[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])])
+    SM.screen$Positivity_SD[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])] <- sd(SM.screen$Positivity[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])])
+    
+    SM.screen$SM_Percent_Pos_Avg[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])] <- mean(SM.screen$SM_Percent_Pos[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])])
+    SM.screen$SM_Percent_Pos_SD[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])] <- sd(SM.screen$SM_Percent_Pos[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])])
+    
+    SM.screen$Surface_Marker_IntIntensity_Avg[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])] <- mean(SM.screen$Surface_Marker_IntIntensity[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])])
+    SM.screen$Surface_Marker_IntIntensity_SD[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])] <- sd(SM.screen$Surface_Marker_IntIntensity[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])])
+    
+    SM.screen$Surface_Marker_AvgIntensity_Avg[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])] <- mean(SM.screen$Surface_Marker_AvgIntensity[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])])
+    SM.screen$Surface_Marker_AvgIntensity_SD[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])] <- sd(SM.screen$Surface_Marker_AvgIntensity[which(SM.screen$Plate.ID == plates[i] & SM.screen$Well.Name == wells[j])])
+  }
+}
+
+SM.screen.avg <- SM.screen[seq(1,nrow(SM.screen), 9),]
+
+ggplot(SM.screen.avg, aes(x = SM_Percent_Pos_Avg, y = Surface_Marker_IntIntensity_Avg, color = T_Type))+geom_point()
+
+ggplot(SM.screen.avg, aes(x = Surface_Marker_IntIntensity_Avg, y = Positivity_Avg, color = T_Type))+geom_point()
+
+
+sm.positivity <- as.data.frame(matrix(data = NA, nrow = 384, ncol = 3))
+colnames(sm.positivity) <- c("Marker", "T1", "T2")
+sm.positivity$Marker <- SM.screen.avg$Description[1:384]
+
+for(i in 1:nrow(sm.positivity)){
+  marker <- sm.positivity$Marker[i]
+  sm.positivity[i,2] <- SM.screen.avg$Positivity[i]
+  sm.positivity[i,3] <- SM.screen.avg$Positivity[i+384]
+}
+
+sm.perc.positivity <- as.data.frame(matrix(data = NA, nrow = 384, ncol = 3))
+colnames(sm.perc.positivity) <- c("Marker", "T1", "T2")
+sm.perc.positivity$Marker <- SM.screen.avg$Description[1:384]
+
+for(i in 1:nrow(sm.perc.positivity)){
+  marker <- sm.perc.positivity$Marker[i]
+  sm.perc.positivity[i,2] <- SM.screen.avg$SM_Percent_Pos_Avg[i]
+  sm.perc.positivity[i,3] <- SM.screen.avg$SM_Percent_Pos_Avg[i+384]
+}
+
+
+sm.positivity$T1_scaled <- scale(sm.positivity$T1)
+sm.positivity$T2_scaled <- scale(sm.positivity$T2)
+ggplot(sm.positivity, aes(x = T1, y = T2))+geom_point()
+ggplot(sm.positivity, aes(x = T1_scaled, y = T2_scaled))+geom_point()
+ggplot(sm.positivity, aes(x = T1, y = T2, label = Marker))+geom_point()+xlim(0,1000000000)+ylim(0,1000000000)+geom_hline(yintercept = -.1)+geom_vline(xintercept = -.15)+geom_text_repel()
+
+ggplot(sm.positivity, aes(x = T1_scaled, y = T2_scaled, label = Marker))+geom_point()+xlim(-.5,1)+ylim(-.5,1)+geom_hline(yintercept = -.1)+geom_vline(xintercept = -.15)
+
+t1.markers <- sm.positivity$Marker[which(sm.positivity$T1_scaled > -.1 & sm.positivity$T2_scaled < -.1)]
+t2.markers <- sm.positivity$Marker[which(sm.positivity$T1_scaled < -.15 & sm.positivity$T2_scaled > -.1)]
+
+t1.markers.df <- SM.screen.avg[which(SM.screen.avg$Description %in% t1.markers),]
+t2.markers.df <- SM.screen.avg[which(SM.screen.avg$Description %in% t2.markers),]
+
+
+t1 <- names(table(SM.screen$Description[which(SM.screen$Surface_Marker_Area[1:3456] != 0)]))[which(table(SM.screen$Description[which(SM.screen$Surface_Marker_Area[1:3456] != 0)]) == 9)]
+t2 <- names(table(SM.screen$Description[which(SM.screen$Surface_Marker_Area[3457:6912] != 0)]))[which(table(SM.screen$Description[which(SM.screen$Surface_Marker_Area[3457:6912] != 0)]) == 9)]
+
+markers <- unique(c(t1,t2))
+marker.plate.location <- vector("list", length = 4)
+
+for(i in 1:length(marker.plate.location)){
+  marker.plate.location[[i]] <- sub("^", paste0(i, "_"), sub("(?<=[A-Z])(?=[0-9]{1}$)", "0", plate_map$Well[which(plate_map$Description %in% markers & plate_map$Plate == i)], perl = T))
+}
+
+image.folders <- list.files("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/")
+image.folders <- image.folders[grep("^Surface", image.folders)]
+subdirectories <- c("/2024-05-08/96/TimePoint_1/", "/2024-05-08/95/TimePoint_1/", "/2024-05-08/97/TimePoint_1/", "/2024-05-08/98/TimePoint_1/", "/2024-05-09/102/TimePoint_1/", "/2024-05-09/103/TimePoint_1/", "/2024-05-09/104/TimePoint_1/", "/2024-05-09/105/TimePoint_1/")
+
+for(i in 1:length(image.folders)){
+  images <- list.files(path = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/", image.folders[i], subdirectories[i]))
+  images.to.delete <- images[grep("thumb", images)]
+  for(j in 1:length(images.to.delete)){
+    unlink(paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/", image.folders[i], subdirectories[i], images.to.delete[j]))
+  }
+}
+
+for(i in 1:length(image.folders)){
+  images <- list.files(path = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/", image.folders[i], subdirectories[i]))
+  platenum <- as.numeric(substr(image.folders[i], nchar(image.folders[i]), nchar(image.folders[i])))
+  images.to.delete <- images[grep(paste(marker.plate.location[[platenum]], collapse = "|"), images, invert = T)]
+  for(j in 1:length(images.to.delete)){
+    unlink(paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/", image.folders[i], subdirectories[i], images.to.delete[j]))
+  }
+}
+
+```
+
+## Background intensities
+
+```{r get background intensities}
+background.files <- list.files("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/Background_Levels/")
+background1 <- readImage(files = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/Background_Levels/", background.files[1]))
+
+background.df <- data.frame(Pixel = as.numeric(background1), Image = paste0("Background_", "1"))
+for(i in 2:length(background.files)){
+  temp.image <- readImage(files = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/Background_Levels/", background.files[i]))
+  background.df <- rbind(background.df, data.frame(Pixel = as.numeric(temp.image), Image = paste0("Background_", i)))
+}
+
+ggplot(background.df, aes(x = Pixel, y = Image))+geom_boxplot()
+ggplot(background.df, aes(x = Pixel, color = Image))+geom_histogram(bins = 256)
+
+T1_image <- readImage(files = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/Surface Marker Screen T1 Plate 1/2024-05-08/96/TimePoint_1/Surface Marker Screen T1 Plate 1_D02_s1_w2B07BAD54-9CAF-4757-9BAD-53A157948C5D.tif")
+T2_image <- readImage(files = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/Surface Marker Screen T2 Plate 1/2024-05-09/102/TimePoint_1/Surface Marker Screen T2 Plate 1_D02_s1_w2A43B0FD3-6EBC-4506-86DA-115BB6B68C24.tif")
+
+pixel.mat1 <- rbind(data.frame(Pixel = as.numeric(T1_image), Image = "T1"), data.frame(Pixel = as.numeric(T2_image), Image = "T2"))
+
+test.df <- rbind(pixel.mat1, background.df)
+ggplot(test.df, aes(x = Pixel, y = Image))+geom_boxplot()+geom_vline(xintercept = .014)
+ggplot(test.df[which(test.df[,2] %in% c("T1", "T2")),], aes(x = Pixel, color = Image))+geom_histogram(bins = 256)+geom_vline(xintercept = .014)
+ggplot(test.df[which(test.df[,2] %in% c("Background_1", "Background_2", "Background_3", "Background_4", "Background_5", "Background_6")),], aes(x = Pixel, color = Image))+geom_histogram(bins = 256)+geom_vline(xintercept = .014)
+
+plot <- ggplot(background.df, aes(x = Pixel, color = Image))+geom_histogram(bins = 256)
+plot <- ggplot_build(plot)
+
+```
+
+## Per-well maximum intensity, artifact removal
+
+```{r Per-well max intensity}
+max.intensity.df <- as.data.frame(matrix(ncol = 5, nrow = 1908))
+colnames(max.intensity.df) <- c("MelType", "Plate", "Well", "Site", "Max")
+max.intensity.df$MelType <- c(rep("T1", nrow(max.intensity.df)/2), rep("T2", nrow(max.intensity.df)/2))
+max.intensity.df$Plate <- c(rep(1, length(marker.plate.location[[1]])*9), rep(2, length(marker.plate.location[[2]])*9), rep(3, length(marker.plate.location[[3]])*9), rep(4, length(marker.plate.location[[4]])*9))
+wells <- c()
+for(i in 1:length(marker.plate.location)){
+  for(j in 1:length(marker.plate.location[[i]])){
+    wells <- append(wells, rep(sub(paste0(i, "_"), "", marker.plate.location[[i]][j]), 9))
+  }
+}
+max.intensity.df$Well <- rep(wells, 2)
+max.intensity.df$Site <- rep(seq(1,9), length(unlist(marker.plate.location))*2)
+
+for(i in 1:length(image.folders)){
+  print(paste0("Folder ", i, " of ", length(image.folders)))
+  tiffs <- list.files(paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/", image.folders[i], subdirectories[i]))
+  tiffs <- tiffs[grep("_w2", tiffs)]
+  tiffs <- tiffs[order(tiffs, decreasing = F)]
+  
+  for(j in 1:length(tiffs)){
+    print(paste0("Image ", j, " of ", length(tiffs)))
+    image.temp <- readTIFF(paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/", image.folders[i], subdirectories[i], tiffs[j]))
+    
+    plot.temp <- ggplot(data.frame(Pixel = as.numeric(image.temp)), aes(x = Pixel))+geom_histogram(bins = 256)+geom_vline(xintercept = .014)
+    plot.temp <- ggplot_build(plot.temp)
+    temp.df <- data.frame(x = plot.temp[["data"]][[1]][["x"]][1:256], y = plot.temp[["data"]][[1]][["count"]][1:256])
+    max.intensity <- temp.df$x[tail(which(temp.df$y > 40000), 1)]
+    
+    meltype = str_sub(tiffs[j], start = 23, end = 24)
+    plate = str_sub(tiffs[j], start = 32, end = 32)
+    well = str_sub(tiffs[j], start = 34, end = 36)
+    site = str_sub(tiffs[j], start = 39, end = 39)
+    
+    max.intensity.df$Max[which(max.intensity.df$MelType == meltype & max.intensity.df$Plate == plate & max.intensity.df$Well == well & max.intensity.df$Site == site)] <- max.intensity
+    
+  }
+}
+
+median(max.intensity.df$Max[1:9])
+sd(max.intensity.df$Max[1:9])
+
+which(max.intensity.df$Max[1:9] < median(max.intensity.df$Max[1:9])+sd(max.intensity.df$Max[1:9]))
+
+rows.to.keep <- c()
+for(i in seq(1,nrow(max.intensity.df),9)){
+  med <- median(max.intensity.df$Max[seq(i,i+8)])
+  sd <- sd(max.intensity.df$Max[seq(i,i+8)])
+  rows.to.keep <- append(rows.to.keep, seq(i,i+8)[which(max.intensity.df$Max[seq(i,i+8)] < med+sd)])
+}
+
+max.intensity.df.noartifacts <- max.intensity.df[rows.to.keep,]
+
+length(unlist(marker.plate.location))*2
+
+max.intensity.selection.df <- as.data.frame(matrix(ncol = 4, nrow = 212))
+colnames(max.intensity.selection.df) <- c("MelType", "Plate", "Well", "Max")
+max.intensity.selection.df$MelType <- c(rep("T1", nrow(max.intensity.selection.df)/2), rep("T2", nrow(max.intensity.selection.df)/2))
+max.intensity.selection.df$Plate <- c(rep(1, length(marker.plate.location[[1]])), rep(2, length(marker.plate.location[[2]])), rep(3, length(marker.plate.location[[3]])), rep(4, length(marker.plate.location[[4]])), rep(1, length(marker.plate.location[[1]])), rep(2, length(marker.plate.location[[2]])), rep(3, length(marker.plate.location[[3]])), rep(4, length(marker.plate.location[[4]])))
+wells <- c()
+for(i in 1:length(marker.plate.location)){
+  for(j in 1:length(marker.plate.location[[i]])){
+    wells <- append(wells, rep(sub(paste0(i, "_"), "", marker.plate.location[[i]][j])))
+  }
+}
+max.intensity.selection.df$Well <- rep(wells, 2)
+
+types <- c("T1", "T2")
+
+for(i in 1:2){
+  cur.meltype <- types[i]
+  for(j in 1:length(marker.plate.location)){
+    wells <- gsub(paste0(j, "_"), "", marker.plate.location[[j]])
+    for(k in 1:length(wells)){
+      intensities <- max.intensity.df.noartifacts$Max[which(max.intensity.df.noartifacts$MelType == cur.meltype & max.intensity.df.noartifacts$Plate == j & max.intensity.df.noartifacts$Well == wells[k])]
+      max.intensity.selection.df$Max[which(max.intensity.selection.df$MelType == cur.meltype & max.intensity.selection.df$Plate == j & max.intensity.selection.df$Well == wells[k])] <- max(intensities)
+    }
+  }
+}
+
+max.intensity.selected.df <- as.data.frame(matrix(ncol = 3, nrow = length(unlist(marker.plate.location))))
+colnames(max.intensity.selected.df) <- c("Plate", "Well", "Max")
+max.intensity.selected.df$Plate <- c(rep(1, length(marker.plate.location[[1]])), rep(2, length(marker.plate.location[[2]])), rep(3, length(marker.plate.location[[3]])), rep(4, length(marker.plate.location[[4]])))
+wells <- c()
+for(i in 1:length(marker.plate.location)){
+  for(j in 1:length(marker.plate.location[[i]])){
+    wells <- append(wells, rep(sub(paste0(i, "_"), "", marker.plate.location[[i]][j])))
+  }
+}
+max.intensity.selected.df$Well <- wells
+
+for(j in 1:length(marker.plate.location)){
+  wells <- gsub(paste0(j, "_"), "", marker.plate.location[[j]])
+  for(k in 1:length(wells)){
+    intensities <- max.intensity.selection.df$Max[which(max.intensity.selection.df$Plate == j & max.intensity.selection.df$Well == wells[k])]
+    max.intensity.selected.df$Max[which(max.intensity.selected.df$Plate == j & max.intensity.selected.df$Well == wells[k])] <- max(intensities)
+  }
+}
+
+write.csv(max.intensity.df.noartifacts, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/max.intensity.df.noartifacts_1perc_cutoff.csv")
+write.csv(max.intensity.selected.df, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/PlatebyWell_Max_Intensity_df_1perc_cutoff.csv")
+```
+
+## Reanalysis and master intensity table
+
+```{r Master intensity table}
+image.folders <- list.files("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/")
+image.folders <- image.folders[grep("Surface Marker Screen", image.folders)]
+subdirectories <- c("/2024-05-08/96/TimePoint_1/", "/2024-05-08/95/TimePoint_1/", "/2024-05-08/97/TimePoint_1/", "/2024-05-08/98/TimePoint_1/", "/2024-05-09/102/TimePoint_1/", "/2024-05-09/103/TimePoint_1/", "/2024-05-09/104/TimePoint_1/", "/2024-05-09/105/TimePoint_1/")
+
+max.intensity.selected.df <- read.csv("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/PlatebyWell_Max_Intensity_df_1perc_cutoff.csv")
+max.intensity.df.noartifacts <- read.csv("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/max.intensity.df.noartifacts_1perc_cutoff.csv")
+
+master.intensity.df <- as.data.frame(matrix(data = NA, nrow = 0, ncol = 4, dimnames = list(c(), c("MelType", "Plate", "Well", "Avg.Intensity"))))
+
+well.num <- 1
+
+for(i in 1:length(marker.plate.location)){
+  start_time <- Sys.time()
+  T1.image.files <- list.files(paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/", image.folders[i], subdirectories[i]))
+  T2.image.files <- list.files(paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/", image.folders[i+4], subdirectories[i+4]))
+  
+  wells <- gsub(paste0(i, "_"), "", marker.plate.location[[i]])
+  for(j in 1:length(wells)){
+    print(paste0("Working on Well ", well.num, " of 106"))
+    t1.sites <- max.intensity.df.noartifacts$Site[which(max.intensity.df.noartifacts$MelType == "T1" & max.intensity.df.noartifacts$Plate == i & max.intensity.df.noartifacts$Well == wells[j])]
+    t2.sites <- max.intensity.df.noartifacts$Site[which(max.intensity.df.noartifacts$MelType == "T2" & max.intensity.df.noartifacts$Plate == i & max.intensity.df.noartifacts$Well == wells[j])]
+    
+    if(length(t1.sites) == 0){
+      t1.sites <- as.integer(seq(1,9,1))
+    }
+    if(length(t2.sites) == 0){
+      t2.sites <- as.integer(seq(1,9,1))
+    }
+    
+    t1.sites <- gsub("$", "_w2", gsub("^", paste0(wells[j], "_s"), t1.sites))
+    t2.sites <- gsub("$", "_w2", gsub("^", paste0(wells[j], "_s"), t2.sites))
+    
+    T1.image.files.temp <- T1.image.files[grep(paste(t1.sites, collapse = "|"), T1.image.files)]
+    T2.image.files.temp <- T2.image.files[grep(paste(t2.sites, collapse = "|"), T2.image.files)]
+    
+    background.cutoff <- 0.011
+    max.cutoff <- max.intensity.selected.df$Max[which(max.intensity.selected.df$Plate == i & max.intensity.selected.df$Well == wells[j])]
+    
+    data <- as.data.frame(matrix(data = NA, ncol = 3, nrow = 0, dimnames = list(c(), c("MelType", "Site", "Pixel"))))
+    for(x in 1:length(T1.image.files.temp)){
+      temp.image <- readImage(paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/", image.folders[i], subdirectories[i], T1.image.files.temp[x]))
+      temp.pixel.mat <- data.frame(MelType = "T1", Site = x, Pixel = as.numeric(temp.image))
+      temp.pixel.mat <- temp.pixel.mat[which(temp.pixel.mat$Pixel > background.cutoff & temp.pixel.mat$Pixel < max.cutoff),]
+      data <- rbind(data, temp.pixel.mat)
+    }
+    for(x in 1:length(T2.image.files.temp)){
+      temp.image <- readImage(paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/", image.folders[i+4], subdirectories[i+4], T2.image.files.temp[x]))
+      temp.pixel.mat <- data.frame(MelType = "T2", Site = x, Pixel = as.numeric(temp.image))
+      temp.pixel.mat <- temp.pixel.mat[which(temp.pixel.mat$Pixel > background.cutoff & temp.pixel.mat$Pixel < max.cutoff),]
+      data <- rbind(data, temp.pixel.mat)
+    }
+    
+    indv.well.boxplot <- ggplot(data, aes(y = Pixel, x = factor(Site), fill = factor(MelType)))+geom_boxplot(outliers = F)+theme_bw()+facet_wrap(~MelType)+scale_fill_manual(values = c("#7DB0DDFF", "#E093C3FF"))+xlab("Image #")+ylab("Pixel Intensity")+theme(legend.position = "none", strip.background = element_rect(colour = "black", fill = "white"))
+    indv.well.boxplot.build <- ggplot_build(indv.well.boxplot)
+    
+    t1.temp.avgs <- data.frame(MelType = rep("T1", length(t1.sites)), Plate = rep(i, length(t1.sites)), Well = rep(wells[j], length(t1.sites)), Avg.Intensity = indv.well.boxplot.build[["data"]][[1]][["middle"]][1:length(t1.sites)])
+    t2.temp.avgs <- data.frame(MelType = rep("T2", length(t2.sites)), Plate = rep(i, length(t2.sites)), Well = rep(wells[j], length(t2.sites)), Avg.Intensity = indv.well.boxplot.build[["data"]][[1]][["middle"]][length(t1.sites)+1:length(t2.sites)])
+    
+    master.intensity.df <- rbind(master.intensity.df, t1.temp.avgs)
+    master.intensity.df <- rbind(master.intensity.df, t2.temp.avgs)
+    
+    data$meltype_site <- paste(data$MelType, data$Site, sep = "_")
+    indv.site.density.plot <- ggplot(data, aes(x = Pixel, color = meltype_site))+geom_density()
+    p <- ggplot_build(indv.site.density.plot) 
+    
+    group.by = "MelType"
+    replicate.id = "Site"
+    measurement = "Pixel"
+    plotting.order = c("T1", "T2")
+    
+    well.order <- c()
+    for(w in 1:length(plotting.order)){
+      well.order <- append(well.order, unique(data[which(data[,which(colnames(data) == group.by)] == plotting.order[w]),which(colnames(data) == replicate.id)]))
+    }
+    
+    
+    intensity.line.df.counts <- as.data.frame(matrix(nrow = 512, ncol = length(well.order)+1))
+    intensity.line.df.counts[,1] <- unique(p$data[[1]]$x)
+    col.names <- c("Pixel")
+    for(w in 1:length(plotting.order)){
+      col.names <- append(col.names, sub("$", paste0(".",plotting.order[w]), unique(data[which(data[,which(colnames(data) == group.by)] == plotting.order[w]),which(colnames(data) == replicate.id)])))
+    }
+    colnames(intensity.line.df.counts) <- col.names
+    
+    start=1
+    end=512
+    for(w in 1:length(well.order)){
+      intensity.line.df.counts[,w+1] <- p$data[[1]]$y[start:end]
+      start = end+1
+      end = end+512
+    }
+    
+    
+    intensity.line.df.fitted <- as.data.frame(matrix(nrow = 512, ncol = length(well.order)+1))
+    intensity.line.df.fitted[,1] <- unique(p$data[[1]]$x)
+    colnames(intensity.line.df.fitted) <- col.names
+    for(w in 2:length(intensity.line.df.counts)){
+      intensity.line.df.fitted[,w] <- intensity.line.df.counts[,w]/max(intensity.line.df.counts[,w])
+    }
+    
+    grouping.df.fitted.avg <- sub("^", "intensity.line.df.fitted.", plotting.order)
+    
+    for(w in 1:length(plotting.order)){
+      temp <- as.data.frame(matrix(nrow = 512, ncol = 1))
+      colnames(temp) <- "Pixel"
+      temp[,1] <- unique(p$data[[1]]$x)
+      temp$Average <- rowMeans(intensity.line.df.fitted[,grep(plotting.order[w] ,colnames(intensity.line.df.fitted))])
+      temp$SD <- matrixStats::rowSds(as.matrix(intensity.line.df.fitted[,grep(plotting.order[w] ,colnames(intensity.line.df.fitted))]))
+      temp$upper <- temp$Average + temp$SD
+      temp$lower <- temp$Average - temp$SD
+      temp$Treatment <- plotting.order[w]
+      assign(grouping.df.fitted.avg[w], temp)
+    }
+    
+    ribbon.plot.fitted.df <- rbind(get(grouping.df.fitted.avg[1]), get(grouping.df.fitted.avg[2]))
+    
+    
+    pixel.distribution.ribbon.plot <- ggplot(ribbon.plot.fitted.df, aes(Pixel, Average, color = factor(ribbon.plot.fitted.df$Treatment, levels=plotting.order), fill = factor(ribbon.plot.fitted.df$Treatment, levels=plotting.order))) +
+      geom_line(size = .5) +
+      geom_ribbon(aes(ymin = lower, ymax = upper), alpha = .3, linetype = .5)+scale_color_manual(values=c("#7DB0DDFF", "#E093C3FF"))+scale_fill_manual(values=c("#7DB0DDFF", "#E093C3FF"))+ylab("Fitted Counts")+xlab("Pixel Intensity")+theme_classic()+labs(fill="Treatment", color="Treatment")+ylim(min(ribbon.plot.fitted.df$lower),max(ribbon.plot.fitted.df$upper))
+    
+    
+    groups <- unique(data$MelType)
+    
+    options(contrasts = c("contr.sum","contr.poly"))
+    temp.lmer <-lmer(Pixel ~ MelType + (1|Site:MelType), data = data, REML = TRUE)
+    temp.lmer.results <- summary(temp.lmer)
+    temp.lmer.results <- anova(temp.lmer)
+    anova.results <- as.data.frame(round(temp.lmer.results[,6], 5))
+    colnames(anova.results) <- "p-value"
+    
+    
+    anova.results$Significance <- "Not Significant"
+    anova.results$Significance[which(anova.results$`p-value` < 0.05)] <- "*"
+    anova.results$Significance[which(anova.results$`p-value` < 0.01)] <- "**"
+    anova.results$Significance[which(anova.results$`p-value` < 0.001)] <- "***"
+    anova.results$Significance[which(anova.results$`p-value` < 2e-16)] <- "****"
+    
+    
+    
+    
+    
+    t1.rep.image.file <- T1.image.files.temp[which.min(abs(median(t1.temp.avgs$Avg.Intensity)-t1.temp.avgs$Avg.Intensity))]
+    t2.rep.image.file <- T2.image.files.temp[which.min(abs(median(t2.temp.avgs$Avg.Intensity)-t2.temp.avgs$Avg.Intensity))]
+    
+    t1.rep.image <- readImage(paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/", image.folders[i], subdirectories[i], t1.rep.image.file))
+    t2.rep.image <- readImage(paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Images/", image.folders[i+4], subdirectories[i+4], t2.rep.image.file))
+    
+    T1_image.norm <- EBImage::normalize(t1.rep.image, inputRange = c(background.cutoff, max.cutoff))
+    T2_image.norm <- EBImage::normalize(t2.rep.image, inputRange = c(background.cutoff, max.cutoff))
+    
+    display(T1_image.norm, method = "raster")
+    dev.print(png, filename = "/Users/fattahilab/Desktop/t1_temp_image.png" , width = dim(T1_image.norm)[1], height = dim(T1_image.norm)[2])
+    
+    display(T2_image.norm, method = "raster")
+    dev.print(png, filename = "/Users/fattahilab/Desktop/t2_temp_image.png" , width = dim(T2_image.norm)[1], height = dim(T2_image.norm)[2])
+    
+    
+    t1.png <- image_read("/Users/fattahilab/Desktop/t1_temp_image.png")
+    t2.png <- image_read("/Users/fattahilab/Desktop/t2_temp_image.png")
+    
+    t1.image <- image_ggplot(t1.png)
+    t2.image <- image_ggplot(t2.png)
+    
+    
+    surface.marker <- plate_map$Description[which(plate_map$Plate == i & gsub("(?<=[A-Z])(?=[0-9]{1}$)", "0", plate_map$Well, perl = T) == wells[j])]
+    
+    arranged.plot <- ggarrange(t1.image, t2.image, indv.well.boxplot, pixel.distribution.ribbon.plot, ncol = 2, nrow = 2, labels = c("T1", "T2", "", ""))
+    annotated.plot <- annotate_figure(arranged.plot, top = text_grob(surface.marker, color = "black", face = "bold", size = 12), bottom = text_grob(paste0("p-value = ", anova.results$`p-value`, " : ", anova.results$Significance), color = "black", face = "bold", size = 12))
+    
+    
+    if(anova.results$`p-value` > 0.05){
+      ggsave(filename = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/ReAnalyzed Images/", "NotSignificant/", surface.marker, ".jpeg"), plot = annotated.plot, dpi = 300, width = 7, height = 5)
+    }else if(anova.results$`p-value` < 0.05 & mean(t1.temp.avgs$Avg.Intensity) > mean(t2.temp.avgs$Avg.Intensity)){
+      ggsave(filename = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/ReAnalyzed Images/", "T1_Higher/", surface.marker, ".jpeg"), plot = annotated.plot, dpi = 300, width = 7, height = 5)
+    }else if(anova.results$`p-value` < 0.05 & mean(t1.temp.avgs$Avg.Intensity) < mean(t2.temp.avgs$Avg.Intensity)){
+      ggsave(filename = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/ReAnalyzed Images/", "T2_Higher/", surface.marker, ".jpeg"), plot = annotated.plot, dpi = 300, width = 7, height = 5)
+    }
+    
+    well.num <- well.num+1
+    end_time <- Sys.time()
+    if(i == 1 & j == 1){
+      mins.for.loop <- end_time-start_time
+      hrs.for.whole.loop = as.numeric((mins.for.loop*(length(unlist(marker.plate.location))-1))/60)
+      estimated.completion.time <- end_time+(mins.for.loop*(length(unlist(marker.plate.location))-1))
+      print(cat(paste("Estimated # Hours for completion: ", hrs.for.whole.loop, "Estimated Completion Time: ", estimated.completion.time, sep = "\n")))
+      
+
+    }
+    write.csv(master.intensity.df, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/master.intensity.df_reanalyzed.csv")
+  }
+}
+```
+

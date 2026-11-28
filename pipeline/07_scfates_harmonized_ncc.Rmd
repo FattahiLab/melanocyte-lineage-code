@@ -1,0 +1,396 @@
+---
+title: "Pipeline 07 | Harmonized S2-S4 NCC scFates analysis"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+Reticulate/scanpy analysis of the harmonized stage 2-4 NCC datasets.
+
+> This is one continuous Python session, so the panel-producing chunks stay here
+> rather than in the Figure 2 notebook. It produces **Figures S2C, S2D, S2E, S2F and S2G**.
+
+## convert from seurat object to anndata
+
+```{r convert from seurat object to anndata}
+library(Seurat)
+library(SeuratData)
+#install.packages('SeuratDisk')
+library(SeuratDisk)
+library(SeuratWrappers)
+#library(Azimuth)
+library(ggplot2)
+library(patchwork)
+options(future.globals.maxSize = 1e9)
+options(Seurat.object.assay.version = "v5")
+library(reticulate)
+library(harmony)
+library(RColorBrewer)
+library(ggpmisc)
+library(cowplot)
+library(ggrepel)
+library(Matrix)
+library(dplyr)
+library(BiocManager)
+library(reticulate)
+library(anndata)
+library(sceasy)
+
+all.NCC <- merge(indir_D15_cr, c(indir_D22_cr, indir_D30_cr))
+table(all.NCC$sample)
+
+all.NCC[["RNA"]] <- as(object = all.NCC[["RNA"]], Class = "Assay5")
+
+
+#all.NCC <- JoinLayers(all.NCC)
+### No Integration
+all.NCC[["RNA"]] <- split(all.NCC[["RNA"]], f = all.NCC$sample)
+all.NCC <- NormalizeData(all.NCC)
+all.NCC <- FindVariableFeatures(all.NCC)
+all.NCC <- ScaleData(all.NCC)
+all.NCC <- RunPCA (all.NCC)
+ElbowPlot(all.NCC, ndims = 40, reduction = "pca") + geom_hline(yintercept = 2)
+
+### Harmony Integration
+DefaultAssay(all.NCC) <- "RNA"
+all.NCC <- IntegrateLayers(
+  object = all.NCC, method = HarmonyIntegration,
+  orig.reduction = "pca", new.reduction = "harmony",
+  verbose = FALSE
+)
+all.NCC <- FindNeighbors(all.NCC, reduction = "harmony", dims = 1:20)
+all.NCC <- RunUMAP(all.NCC, reduction = "harmony", dims = 1:20, reduction.name = "umap.harmony")
+all.NCC <- FindClusters(all.NCC, resolution = .2, cluster.name = "harmony_clusters")
+DimPlot(all.NCC, reduction = "umap.harmony", label = TRUE)
+DimPlot(all.NCC, reduction = "umap.harmony", label = TRUE, group.by = "sample")
+
+all.NCC[["alra"]]$counts <- all.NCC[["alra"]]$data
+all.NCC <- JoinLayers(all.NCC)
+all.NCC[["RNA"]] <- as(object = all.NCC[["alra"]], Class = "Assay")
+all.NCC[["RNA"]] <- all.NCC[["alra"]]
+DefaultAssay(all.NCC) <- "alra"
+sceasy::convertFormat(all.NCC, from="seurat", to="anndata",
+                       outFile='/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/scFATES/RDatasets/hPSC/all.NCC_adata.h5ad', main_layer = "counts")
+PY_PATH <- "/sadra/fattahilab/ryan/mtools/miniconda3/envs/mel_ref/bin/python"
+use_python(PY_PATH, required = TRUE)
+```
+
+## set up reticulate workspace
+
+```{python set up reticulate workspace}
+import os, sys
+os.environ['R_HOME'] = sys.exec_prefix+"/lib/R/"
+import scFates as scf
+import scanpy as sc
+import numpy as np
+import scanpy.external as sce
+import pandas as pd
+import magic
+import matplotlib.pyplot as plt
+import palantir
+import scipy
+import harmonypy
+import anndata as ad
+```
+
+## identify low qc cells 1
+
+```{python identify low qc cells 1}
+adata =sc.read('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/scFATES/RDatasets/hPSC/all.NCC_adata.h5ad')
+
+
+if not isinstance(adata.X, scipy.sparse.spmatrix):
+    # Convert the data matrix to a sparse CSR matrix
+    adata.X = scipy.sparse.csr_matrix(adata.X)
+    
+adata.X.data = np.nan_to_num(adata.X.data, nan=0.0, posinf=0.0, neginf=0.0)
+
+sc.pp.filter_genes(adata, min_cells=3)
+
+adata.layers['counts'] = adata.X.copy()
+adata.layers['log_counts'] = np.log1p(adata.X.copy())
+
+# mitochondrial genes, "MT-" for human, "Mt-" for mouse
+adata.var["mt"] = adata.var_names.str.startswith("MT-")
+# ribosomal genes
+adata.var["ribo"] = adata.var_names.str.startswith(("RPS", "RPL"))
+# hemoglobin genes
+sc.pp.calculate_qc_metrics(adata, qc_vars=["mt", "ribo"], inplace=True, log1p=True)
+
+sc.pl.scatter(adata, "total_counts", "n_genes_by_counts", color="sample")
+sc.pl.scatter(adata, "n_genes_by_counts", "pct_counts_ribo", color="sample")
+
+#sc.pp.normalize_total(adata, target_sum=1e6, inplace=True) # TPM Normalization
+adata.layers['tpm_nolog'] = adata.X.copy()
+#sc.pp.log1p(adata)
+adata.layers['tpm'] = adata.X.copy()
+scf.pp.find_overdispersed(adata)
+sc.pp.scale(adata)
+
+#sc.pp.combat(adata, key='Phase')
+#sc.pp.regress_out(adata, keys=['Condition'])
+
+sc.pp.regress_out(adata, keys=['S.Score', 'G2M.Score', 'total_counts', 'n_genes_by_counts', 'pct_counts_ribo'])
+
+sc.pp.pca(adata, n_comps=150)
+
+sc.pl.pca(adata, color=['total_counts', 'n_genes_by_counts'])
+sc.pl.pca(adata, color=['pct_counts_ribo', 'Phase'])
+sc.pl.pca(adata, color=['sample', 'Subtype'])
+
+#sce.pp.harmony_integrate(adata, 'sample', theta = 1, sigma = .07, lamb = .8)
+sce.pp.harmony_integrate(adata, 'sample', theta = .5, sigma = .1, lamb = 1)
+sc.pp.neighbors(adata, n_neighbors=30, n_pcs=30, use_rep="X_pca_harmony")
+sc.tl.umap(adata)
+sc.tl.leiden(adata, resolution=.3)
+sc.pl.umap(adata,color=["Subtype", "leiden"])
+
+cells_in_cluster_4 = adata.obs_names[adata.obs['leiden'] == '4']
+```
+
+## identify low qc cells 2
+
+```{python identify low qc cells 2}
+adata =sc.read('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/scFATES/RDatasets/hPSC/all.NCC_adata.h5ad')
+adata = adata[~adata.obs_names.isin(cells_in_cluster_4)].copy()
+
+if not isinstance(adata.X, scipy.sparse.spmatrix):
+    # Convert the data matrix to a sparse CSR matrix
+    adata.X = scipy.sparse.csr_matrix(adata.X)
+    
+adata.X.data = np.nan_to_num(adata.X.data, nan=0.0, posinf=0.0, neginf=0.0)
+
+sc.pp.filter_genes(adata, min_cells=3)
+
+adata.layers['counts'] = adata.X.copy()
+adata.layers['log_counts'] = np.log1p(adata.X.copy())
+
+# mitochondrial genes, "MT-" for human, "Mt-" for mouse
+adata.var["mt"] = adata.var_names.str.startswith("MT-")
+# ribosomal genes
+adata.var["ribo"] = adata.var_names.str.startswith(("RPS", "RPL"))
+# hemoglobin genes
+sc.pp.calculate_qc_metrics(adata, qc_vars=["mt", "ribo"], inplace=True, log1p=True)
+
+sc.pl.scatter(adata, "total_counts", "n_genes_by_counts", color="sample")
+sc.pl.scatter(adata, "n_genes_by_counts", "pct_counts_ribo", color="sample")
+
+#sc.pp.normalize_total(adata, target_sum=1e6, inplace=True) # TPM Normalization
+adata.layers['tpm_nolog'] = adata.X.copy()
+#sc.pp.log1p(adata)
+adata.layers['tpm'] = adata.X.copy()
+scf.pp.find_overdispersed(adata)
+sc.pp.scale(adata)
+
+#sc.pp.combat(adata, key='Phase')
+#sc.pp.regress_out(adata, keys=['Condition'])
+
+sc.pp.regress_out(adata, keys=['S.Score', 'G2M.Score', 'total_counts', 'n_genes_by_counts', 'pct_counts_ribo'])
+
+sc.pp.pca(adata, n_comps=150)
+
+sc.pl.pca(adata, color=['total_counts', 'n_genes_by_counts'])
+sc.pl.pca(adata, color=['pct_counts_ribo', 'Phase'])
+sc.pl.pca(adata, color=['sample', 'leiden'])
+
+#sce.pp.harmony_integrate(adata, 'sample', theta = 1, sigma = .07, lamb = .8)
+sce.pp.harmony_integrate(adata, 'sample', theta = .5, sigma = .1, lamb = 1)
+sc.pp.neighbors(adata, n_neighbors=30, n_pcs=30, use_rep="X_pca_harmony")
+sc.tl.umap(adata)
+sc.tl.leiden(adata, resolution=.5)
+sc.pl.umap(adata,color=["Subtype", "leiden"])
+
+cells_in_cluster_6 = adata.obs_names[adata.obs['leiden'] == '6']
+```
+
+## preprocessing
+
+```{python preprocessing}
+adata =sc.read('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/scFATES/RDatasets/hPSC/all.NCC_adata.h5ad')
+adata = adata[~adata.obs_names.isin(cells_in_cluster_4)].copy()
+adata = adata[~adata.obs_names.isin(cells_in_cluster_6)].copy()
+
+if not isinstance(adata.X, scipy.sparse.spmatrix):
+    # Convert the data matrix to a sparse CSR matrix
+    adata.X = scipy.sparse.csr_matrix(adata.X)
+    
+adata.X.data = np.nan_to_num(adata.X.data, nan=0.0, posinf=0.0, neginf=0.0)
+
+sc.pp.filter_genes(adata, min_cells=3)
+
+adata.layers['counts'] = adata.X.copy()
+adata.layers['log_counts'] = np.log1p(adata.X.copy())
+
+# mitochondrial genes, "MT-" for human, "Mt-" for mouse
+adata.var["mt"] = adata.var_names.str.startswith("MT-")
+# ribosomal genes
+adata.var["ribo"] = adata.var_names.str.startswith(("RPS", "RPL"))
+# hemoglobin genes
+sc.pp.calculate_qc_metrics(adata, qc_vars=["mt", "ribo"], inplace=True, log1p=True)
+
+sc.pl.scatter(adata, "total_counts", "n_genes_by_counts", color="sample")
+sc.pl.scatter(adata, "n_genes_by_counts", "pct_counts_ribo", color="sample")
+
+#sc.pp.normalize_total(adata, target_sum=1e6, inplace=True) # TPM Normalization
+adata.layers['tpm_nolog'] = adata.X.copy()
+#sc.pp.log1p(adata)
+adata.layers['tpm'] = adata.X.copy()
+scf.pp.find_overdispersed(adata)
+sc.pp.scale(adata)
+
+#sc.pp.combat(adata, key='Phase')
+#sc.pp.regress_out(adata, keys=['Condition'])
+
+sc.pp.regress_out(adata, keys=['S.Score', 'G2M.Score', 'total_counts', 'n_genes_by_counts', 'pct_counts_ribo'])
+
+sc.pp.pca(adata, n_comps=150)
+
+sc.pl.pca(adata, color=['total_counts', 'n_genes_by_counts'])
+sc.pl.pca(adata, color=['pct_counts_ribo', 'Phase'])
+sc.pl.pca(adata, color=['sample', 'leiden'])
+
+#sce.pp.harmony_integrate(adata, 'sample', theta = 1, sigma = .07, lamb = .8)
+sce.pp.harmony_integrate(adata, 'sample', theta = 1, sigma = .1, lamb = 1)
+
+sc.pp.neighbors(adata, n_neighbors=30, n_pcs=30, use_rep="X_pca_harmony")
+sc.tl.umap(adata)
+sc.tl.leiden(adata, resolution=.32)
+sc.tl.draw_graph(adata)
+
+sc.settings.figsize = (4, 4)  # width=6, height=4 (in inches)
+sc.pl.umap(adata,color=["Subtype", "leiden"], wspace = .6)
+sc.pl.draw_graph(adata,color=["Subtype", "leiden"], wspace = .6)
+
+```
+
+## Figure S2C | UMAP of harmonized stage 2-4 datasets
+
+```{python Figure S2C}
+import matplotlib.pyplot as plt
+
+adata.uns['Subtype_colors'] = ['#0ca291', '#cbd98e', '#33b08d', '#eae29c', '#eabc76', '#59bd86', '#e57f6c', '#e9a96c']
+sc.pl.umap(adata,color=["Subtype", "leiden"], wspace = .6)
+plt.savefig('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/harmony_umap_NCCs_original_palette.png', dpi=300, bbox_inches="tight")
+plt.close()
+
+adata.uns['Subtype_colors'] = ['#A6CEE3', '#C7DD6E', '#4A86C5', '#3E8E3E', '#F5C242', '#1F3A68', '#A8459A', '#D95F1E']
+sc.pl.umap(adata,color=["Subtype", "leiden"], wspace = .6)
+plt.savefig('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/harmony_umap_NCCs_distinct_palette.png', dpi=300, bbox_inches="tight")
+plt.close()
+
+sc.pl.draw_graph(adata,color=["Subtype", "leiden"], wspace = .6)
+```
+
+## Figure S2D | Diffusion component embedding
+
+```{python Figure S2D}
+adata.obsm['X_pca_copy'] = adata.obsm['X_pca']
+adata.obsm['X_pca'] = adata.obsm['X_pca_harmony']
+sce.tl.palantir(adata, n_components=15, knn=30)
+
+
+adata.uns["iroot"] = np.flatnonzero(adata.obs["Subtype"] == "S2 NCC1")[0]
+sc.tl.dpt(adata)
+sc.pl.draw_graph(adata, color=["Subtype", "dpt_pseudotime"], wspace = .6)
+sc.pl.scatter(adata, color=["Subtype", "dpt_pseudotime"], basis = 'diffmap')
+plt.clf()
+
+sc.pl.embedding(adata, basis="X_palantir_diff_comp", color='Subtype', dimensions=[(0,1), (1,2), (2,3), (3,4)], ncols=2, wspace = .6, hspace = .4)
+sc.pl.embedding(adata, basis="X_palantir_diff_comp", color='Subtype', dimensions=[(4,5), (5,6), (6,7), (7,8)], ncols=2, wspace = .6, hspace = .4)
+
+sc.pl.embedding(adata, basis="X_diffmap", color='Subtype', dimensions=[(0,1), (1,2), (2,3), (3,4)], ncols=2, wspace = .6, hspace = .4)
+sc.pl.embedding(adata, basis="X_diffmap", color='Subtype', dimensions=[(4,5), (5,6), (6,7), (7,8)], ncols=2, wspace = .6, hspace = .4)
+
+adata.uns['Subtype_colors'] = ['#0ca291', '#cbd98e', '#33b08d', '#eae29c', '#eabc76', '#59bd86', '#e57f6c', '#e9a96c']
+plt.figure(figsize=(4, 4))
+sc.pl.embedding(adata, basis="X_diffmap", color='Subtype', dimensions=[(1,2)])
+plt.savefig('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/NCCs_diffusion_original_palette.png', dpi=300, bbox_inches="tight")
+plt.close()
+
+adata.uns['Subtype_colors'] = ['#A6CEE3', '#C7DD6E', '#4A86C5', '#3E8E3E', '#F5C242', '#1F3A68', '#A8459A', '#D95F1E']
+plt.figure(figsize=(4, 4))
+sc.pl.embedding(adata, basis="X_diffmap", color='Subtype', dimensions=[(1,2)])
+plt.savefig('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/NCCs_diffusion_distinct_palette.png', dpi=300, bbox_inches="tight")
+plt.close()
+```
+
+## Figure S2E | PAGA and Force Atlas
+
+```{python Figure S2E}
+
+adata.obsm["X_diff"] = adata.obsm['X_diffmap'][:,0:3]
+
+sc.pp.neighbors(adata, n_neighbors=50, use_rep="X_diff")
+sc.tl.paga(adata,"Subtype")
+sc.pl.paga(adata)
+sc.pl.paga(adata, threshold=.43)
+
+
+sc.tl.umap(adata,init_pos="paga", spread = .2, min_dist=.25)
+sc.pl.umap(adata,color="Subtype")
+
+sc.tl.draw_graph(adata,init_pos="paga")
+sc.pl.draw_graph(adata,color="Subtype", legend_loc = "on data")
+sc.pl.draw_graph(adata,color="dpt_pseudotime")
+
+sc.pl.paga_compare(adata,threshold=0.43,title="",right_margin=0.2,size=10,edge_width_scale=0.5,legend_fontsize=12,fontsize=12,frameon=False, edges=True,save=False)
+sc.pl.paga_compare(adata, threshold=.43)
+
+
+adata.uns['Subtype_colors'] = ['#0ca291', '#cbd98e', '#33b08d', '#eae29c', '#eabc76', '#59bd86', '#e57f6c', '#e9a96c']
+sc.pl.draw_graph(adata,color="Subtype")
+plt.savefig('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/NCCs_FA_original_palette.png', dpi=300, bbox_inches="tight")
+plt.close()
+
+adata.uns['Subtype_colors'] = ['#A6CEE3', '#C7DD6E', '#4A86C5', '#3E8E3E', '#F5C242', '#1F3A68', '#A8459A', '#D95F1E']
+sc.pl.draw_graph(adata,color="Subtype")
+plt.savefig('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/NCCs_FA_disinct_palette.png', dpi=300, bbox_inches="tight")
+plt.close()
+```
+
+## Figure S2F | Lineage tree inference
+
+```{python Figure S2F tree inference}
+scf.tl.tree(adata,Nodes=500,method="ppt",device="cpu",seed=1, use_rep="X_diff",ppt_sigma=.0001,ppt_lambda=10,ppt_nsteps=100)
+
+scf.tl.cleanup(adata,minbranchlength=10, leaves = [274])
+scf.pl.graph(adata, size_nodes=.1,forks=False, tips = True, color_cells="Subtype")
+
+adata.write('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/scFATES/RDatasets/hPSC/all.NCC_adata_treeanalyzed.h5ad')
+```
+
+## Figures S2F and S2G | Tree and pseudotime
+
+```{python Figures S2F and S2G}
+adata =sc.read('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/scFATES/RDatasets/hPSC/all.NCC_adata_treeanalyzed.h5ad')
+scf.pl.graph(adata, size_nodes=5,forks=False, tips = True, basis = "draw_graph_fa")
+
+scf.tl.root(adata,239)
+scf.tl.pseudotime(adata)
+
+scf.pl.trajectory(adata)
+
+sc.pl.umap(adata,color=["seg","milestones"])
+sc.pl.draw_graph(adata,color=["seg"], legend_loc = "on data")
+sc.pl.draw_graph(adata,color=["milestones"], legend_loc = "on data")
+scf.pl.milestones(adata,annotate=True)
+
+adata.uns['Subtype_colors'] = ['#0ca291', '#cbd98e', '#33b08d', '#eae29c', '#eabc76', '#59bd86', '#e57f6c', '#e9a96c']
+scf.pl.graph(adata, size_nodes=5,forks=False, tips = False, basis = "draw_graph_fa", color_cells="Subtype")
+plt.savefig('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/NCCs_FA_learned_tree_original_palette.png', dpi=300, bbox_inches="tight")
+plt.close()
+
+adata.uns['Subtype_colors'] = ['#A6CEE3', '#C7DD6E', '#4A86C5', '#3E8E3E', '#F5C242', '#1F3A68', '#A8459A', '#D95F1E']
+scf.pl.graph(adata, size_nodes=5,forks=False, tips = False, basis = "draw_graph_fa", color_cells="Subtype")
+plt.savefig('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/NCCs_FA_learned_tree_distinct_palette.png', dpi=300, bbox_inches="tight")
+plt.close()
+
+sc.pl.draw_graph(adata,color="t", cmap='plasma')
+plt.savefig('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/NCCs_FA_pseudotime.png', dpi=300, bbox_inches="tight")
+plt.close()
+
+```
+

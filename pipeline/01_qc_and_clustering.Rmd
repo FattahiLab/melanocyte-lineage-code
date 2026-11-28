@@ -1,0 +1,567 @@
+---
+title: "Pipeline 01 | Per-dataset QC, clustering and annotation"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+Independent QC and clustering of each timepoint and protocol. Parameters per
+dataset are tabulated in Supplementary Table 7.
+
+## D6 QC and Clustering
+
+```{r D6 QC and Clustering}
+D6.counts <- Read10X(data.dir = "/Users/fattahilab/Desktop/Mel_10X_FASTQs/d6/results/filtered_gene_bc_matrices/HG38-PLUS")
+colnames(D6.counts) <- gsub("-1", "", colnames(D6.counts))
+write.csv(D6.counts, "/Users/fattahilab/Desktop/Mel_10X_FASTQs/GEO Submission/Processed/D6.counts.csv")
+
+D6_all <- CreateSeuratObject(D6.counts)
+
+#QC Metrics
+rb.genes <- rownames(D6_all)[grep("^RP[SL]",rownames(D6_all))]
+D6_all <- PercentageFeatureSet(D6_all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(D6_all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+D6_all$novelty.score <- novelty$Score
+
+Idents(D6_all) <- "orig.ident"
+VlnPlot(D6_all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(D6_all, features = "percent.ribo")
+VlnPlot(D6_all, features = "nCount_RNA") + geom_hline(yintercept = c(6000))
+VlnPlot(D6_all, features = "nFeature_RNA") + geom_hline(yintercept = c(1500, 4500))
+FeatureScatter(D6_all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+
+#Remove low quality cells
+D6_all <- subset(D6_all, subset = nCount_RNA > 6000 & nFeature_RNA > 1500 & nFeature_RNA < 4500)
+
+D6_all <- NormalizeData(D6_all)
+D6_all <- FindVariableFeatures(D6_all)
+s.genes <- cc.genes$s.genes
+g2m.genes <- cc.genes$g2m.genes
+D6_all <- CellCycleScoring(D6_all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+D6_all <- ScaleData(D6_all, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+D6_all <- RunPCA(D6_all)
+ElbowPlot(D6_all, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(D6_all@reductions[["pca"]]@stdev[D6_all@reductions[["pca"]]@stdev > 2])
+D6_all <- RunUMAP(D6_all, reduction = "pca", dims = 1:num.pcs)
+D6_all <- FindNeighbors(D6_all, dims = 1:num.pcs)
+D6_all <- FindClusters(D6_all, resolution = .2)
+
+DimPlot(D6_all, reduction = "pca", label = TRUE) + theme(legend.position = "none")
+DimPlot(D6_all, reduction = "umap", label = TRUE)
+
+#verify clustering not by QC metrics
+FeaturePlot(D6_all, reduction = "umap", features = "nFeature_RNA")
+FeaturePlot(D6_all, reduction = "umap", features = "nCount_RNA", max.cutoff = 90000)
+FeaturePlot(D6_all, reduction = "umap", features = "percent.ribo")
+FeaturePlot(D6_all, reduction = "umap", features = "novelty.score")
+
+#Run ALRA Gene Dropout Imputation
+D6_all <- RunALRA(D6_all)
+DefaultAssay(D6_all) <- "RNA"
+```
+
+## D15 QC and Clustering
+
+```{r D15 QC and Clustering}
+indir_D15.counts <- Read10X(data.dir = "/Users/fattahilab/Desktop/Mel_10X_FASTQs/D15_INDIR/results")
+colnames(indir_D15.counts) <- gsub("-1", "", colnames(indir_D15.counts))
+indir_D15.counts <- indir_D15.counts[,which(colSums(indir_D15.counts) > 5000)]
+write.csv(indir_D15.counts, "/Users/fattahilab/Desktop/Mel_10X_FASTQs/GEO Submission/Processed/indir_D15.counts.csv")
+
+indir_D15_all <- CreateSeuratObject(indir_D15.counts)
+
+#QC Metrics
+rb.genes <- rownames(indir_D15_all)[grep("^RP[SL]",rownames(indir_D15_all))]
+indir_D15_all <- PercentageFeatureSet(indir_D15_all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(indir_D15_all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+indir_D15_all$novelty.score <- novelty$Score
+
+Idents(indir_D15_all) <- "orig.ident"
+VlnPlot(indir_D15_all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(indir_D15_all, features = "percent.ribo")
+VlnPlot(indir_D15_all, features = "nCount_RNA") + geom_hline(yintercept = 6000)
+VlnPlot(indir_D15_all, features = "nFeature_RNA") + geom_hline(yintercept = c(1500, 7500))
+FeatureScatter(indir_D15_all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+
+#Remove low quality cells
+indir_D15_all <- subset(indir_D15_all, subset = nCount_RNA > 6000 & nFeature_RNA > 1500 & nFeature_RNA < 7500)
+
+indir_D15_all <- NormalizeData(indir_D15_all)
+indir_D15_all <- FindVariableFeatures(indir_D15_all)
+s.genes <- cc.genes$s.genes
+g2m.genes <- cc.genes$g2m.genes
+indir_D15_all <- CellCycleScoring(indir_D15_all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+indir_D15_all <- ScaleData(indir_D15_all, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+indir_D15_all <- RunPCA(indir_D15_all)
+ElbowPlot(indir_D15_all, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(indir_D15_all@reductions[["pca"]]@stdev[indir_D15_all@reductions[["pca"]]@stdev > 2])
+indir_D15_all <- RunUMAP(indir_D15_all, reduction = "pca", dims = 1:num.pcs)
+indir_D15_all <- FindNeighbors(indir_D15_all, dims = 1:num.pcs)
+indir_D15_all <- FindClusters(indir_D15_all, resolution = .2)
+
+DimPlot(indir_D15_all, reduction = "pca", label = TRUE) + theme(legend.position = "none")
+DimPlot(indir_D15_all, reduction = "umap", label = TRUE)
+
+#verify clustering not by QC metrics
+FeaturePlot(indir_D15_all, reduction = "umap", features = "nFeature_RNA")
+FeaturePlot(indir_D15_all, reduction = "umap", features = "nCount_RNA", max.cutoff = 90000)
+FeaturePlot(indir_D15_all, reduction = "umap", features = "percent.ribo")
+FeaturePlot(indir_D15_all, reduction = "umap", features = "novelty.score")
+
+#Run ALRA Gene Dropout Imputation
+indir_D15_all <- RunALRA(indir_D15_all)
+DefaultAssay(indir_D15_all) <- "RNA"
+```
+
+## D22 QC and Clustering
+
+```{r D22 QC and Clustering}
+indir_D22.counts <- Read10X(data.dir = "/Users/fattahilab/Desktop/Mel_10X_FASTQs/D22_INDIR/results")
+colnames(indir_D22.counts) <- gsub("-1", "", colnames(indir_D22.counts))
+indir_D22.counts <- indir_D22.counts[,which(colSums(indir_D22.counts) > 5000)]
+write.csv(indir_D22.counts, "/Users/fattahilab/Desktop/Mel_10X_FASTQs/GEO Submission/Processed/indir_D22.counts.csv")
+
+indir_D22_all <- CreateSeuratObject(indir_D22.counts)
+
+#QC Metrics
+rb.genes <- rownames(indir_D22_all)[grep("^RP[SL]",rownames(indir_D22_all))]
+indir_D22_all <- PercentageFeatureSet(indir_D22_all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(indir_D22_all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+indir_D22_all$novelty.score <- novelty$Score
+
+Idents(indir_D22_all) <- "orig.ident"
+VlnPlot(indir_D22_all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(indir_D22_all, features = "percent.ribo")
+VlnPlot(indir_D22_all, features = "nCount_RNA") + geom_hline(yintercept = 6000)
+VlnPlot(indir_D22_all, features = "nFeature_RNA") + geom_hline(yintercept = c(1500, 6000))
+FeatureScatter(indir_D22_all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+
+#Remove low quality cells
+indir_D22_all <- subset(indir_D22_all, subset = nCount_RNA > 6000 & nFeature_RNA > 1500 & nFeature_RNA < 6000)
+
+indir_D22_all <- NormalizeData(indir_D22_all)
+indir_D22_all <- FindVariableFeatures(indir_D22_all)
+s.genes <- cc.genes$s.genes
+g2m.genes <- cc.genes$g2m.genes
+indir_D22_all <- CellCycleScoring(indir_D22_all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+indir_D22_all <- ScaleData(indir_D22_all, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+indir_D22_all <- RunPCA(indir_D22_all)
+ElbowPlot(indir_D22_all, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(indir_D22_all@reductions[["pca"]]@stdev[indir_D22_all@reductions[["pca"]]@stdev > 2])
+indir_D22_all <- RunUMAP(indir_D22_all, reduction = "pca", dims = 1:num.pcs)
+indir_D22_all <- FindNeighbors(indir_D22_all, dims = 1:num.pcs)
+indir_D22_all <- FindClusters(indir_D22_all, resolution = .15)
+
+DimPlot(indir_D22_all, reduction = "pca", label = TRUE) + theme(legend.position = "none")
+DimPlot(indir_D22_all, reduction = "umap", label = TRUE)
+
+#verify clustering not by QC metrics
+FeaturePlot(indir_D22_all, reduction = "umap", features = "nFeature_RNA")
+FeaturePlot(indir_D22_all, reduction = "umap", features = "nCount_RNA", max.cutoff = 90000)
+FeaturePlot(indir_D22_all, reduction = "umap", features = "percent.ribo")
+FeaturePlot(indir_D22_all, reduction = "umap", features = "novelty.score")
+VlnPlot(indir_D22_all, features = "percent.ribo")
+
+#Run ALRA Gene Dropout Imputation
+indir_D22_all <- RunALRA(indir_D22_all)
+DefaultAssay(indir_D22_all) <- "RNA"
+```
+
+## D30 QC and Clustering
+
+```{r D30 QC and Clustering}
+indir_D30.counts <- Read10X(data.dir = "/Users/fattahilab/Desktop/Mel_10X_FASTQs/d30_indir_output/results")
+colnames(indir_D30.counts) <- gsub("-1", "", colnames(indir_D30.counts))
+indir_D30.counts <- indir_D30.counts[,which(colSums(indir_D30.counts) > 5000)]
+write.csv(indir_D30.counts, "/Users/fattahilab/Desktop/Mel_10X_FASTQs/GEO Submission/Processed/indir_D30.counts.csv")
+
+indir_D30_all <- CreateSeuratObject(indir_D30.counts)
+
+#QC Metrics
+rb.genes <- rownames(indir_D30_all)[grep("^RP[SL]",rownames(indir_D30_all))]
+indir_D30_all <- PercentageFeatureSet(indir_D30_all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(indir_D30_all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+indir_D30_all$novelty.score <- novelty$Score
+
+Idents(indir_D30_all) <- "orig.ident"
+VlnPlot(indir_D30_all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(indir_D30_all, features = "percent.ribo")
+VlnPlot(indir_D30_all, features = "nCount_RNA") + geom_hline(yintercept = 6000)
+VlnPlot(indir_D30_all, features = "nFeature_RNA") + geom_hline(yintercept = c(1500, 6000))
+FeatureScatter(indir_D30_all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+
+#Remove low quality cells
+indir_D30_all <- subset(indir_D30_all, subset = nCount_RNA > 6000 & nFeature_RNA > 1500 & nFeature_RNA < 6000)
+
+indir_D30_all <- NormalizeData(indir_D30_all)
+indir_D30_all <- FindVariableFeatures(indir_D30_all)
+s.genes <- cc.genes$s.genes
+g2m.genes <- cc.genes$g2m.genes
+indir_D30_all <- CellCycleScoring(indir_D30_all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+indir_D30_all <- ScaleData(indir_D30_all, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+indir_D30_all <- RunPCA(indir_D30_all)
+ElbowPlot(indir_D30_all, ndims = 30) + geom_hline(yintercept = 3)
+num.pcs <- length(indir_D30_all@reductions[["pca"]]@stdev[indir_D30_all@reductions[["pca"]]@stdev > 3])
+indir_D30_all <- RunUMAP(indir_D30_all, reduction = "pca", dims = 1:num.pcs)
+indir_D30_all <- FindNeighbors(indir_D30_all, dims = 1:num.pcs)
+indir_D30_all <- FindClusters(indir_D30_all, resolution = .1)
+
+DimPlot(indir_D30_all, reduction = "pca", label = TRUE) + theme(legend.position = "none")
+DimPlot(indir_D30_all, reduction = "umap", label = TRUE)
+
+#verify clustering not by QC metrics
+FeaturePlot(indir_D30_all, reduction = "umap", features = "nFeature_RNA")
+FeaturePlot(indir_D30_all, reduction = "umap", features = "nCount_RNA", max.cutoff = 90000)
+FeaturePlot(indir_D30_all, reduction = "umap", features = "percent.ribo")
+FeaturePlot(indir_D30_all, reduction = "umap", features = "novelty.score")
+
+#Run ALRA Gene Dropout Imputation
+indir_D30_all <- RunALRA(indir_D30_all)
+DefaultAssay(indir_D30_all) <- "RNA"
+```
+
+## D41 QC and Clustering
+
+```{r D41 QC and Clustering}
+indir_D41.counts <- Read10X(data.dir = "/Users/fattahilab/Desktop/Mel_10X_FASTQs/d41_indir_output/results")
+colnames(indir_D41.counts) <- gsub("-1", "", colnames(indir_D41.counts))
+indir_D41.counts <- indir_D41.counts[,which(colSums(indir_D41.counts) > 5000)]
+write.csv(indir_D41.counts, "/Users/fattahilab/Desktop/Mel_10X_FASTQs/GEO Submission/Processed/indir_D41.counts.csv")
+
+indir_D41_all <- CreateSeuratObject(indir_D41.counts)
+
+#QC Metrics
+rb.genes <- rownames(indir_D41_all)[grep("^RP[SL]",rownames(indir_D41_all))]
+indir_D41_all <- PercentageFeatureSet(indir_D41_all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(indir_D41_all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+indir_D41_all$novelty.score <- novelty$Score
+
+Idents(indir_D41_all) <- "orig.ident"
+VlnPlot(indir_D41_all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(indir_D41_all, features = "percent.ribo")
+VlnPlot(indir_D41_all, features = "nCount_RNA") + geom_hline(yintercept = 6000)
+VlnPlot(indir_D41_all, features = "nFeature_RNA") + geom_hline(yintercept = c(1500, 6000))
+FeatureScatter(indir_D41_all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+
+#Remove low quality cells
+indir_D41_all <- subset(indir_D41_all, subset = nCount_RNA > 6000 & nFeature_RNA > 1500 & nFeature_RNA < 6000)
+
+indir_D41_all <- NormalizeData(indir_D41_all)
+indir_D41_all <- FindVariableFeatures(indir_D41_all)
+s.genes <- cc.genes$s.genes
+g2m.genes <- cc.genes$g2m.genes
+indir_D41_all <- CellCycleScoring(indir_D41_all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+indir_D41_all <- ScaleData(indir_D41_all, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+indir_D41_all <- RunPCA(indir_D41_all)
+ElbowPlot(indir_D41_all, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(indir_D41_all@reductions[["pca"]]@stdev[indir_D41_all@reductions[["pca"]]@stdev > 2])
+indir_D41_all <- RunUMAP(indir_D41_all, reduction = "pca", dims = 1:num.pcs)
+indir_D41_all <- FindNeighbors(indir_D41_all, dims = 1:num.pcs)
+indir_D41_all <- FindClusters(indir_D41_all, resolution = .1)
+
+DimPlot(indir_D41_all, reduction = "pca", label = TRUE) + theme(legend.position = "none")
+DimPlot(indir_D41_all, reduction = "umap", label = TRUE)
+
+#verify clustering not by QC metrics
+FeaturePlot(indir_D41_all, reduction = "umap", features = "nFeature_RNA")
+FeaturePlot(indir_D41_all, reduction = "umap", features = "nCount_RNA", max.cutoff = 90000)
+FeaturePlot(indir_D41_all, reduction = "umap", features = "percent.ribo")
+FeaturePlot(indir_D41_all, reduction = "umap", features = "novelty.score")
+
+#Run ALRA Gene Dropout Imputation
+indir_D41_all <- RunALRA(indir_D41_all)
+DefaultAssay(indir_D41_all) <- "RNA"
+```
+
+## Primed D15 QC and Clustering
+
+```{r Primed D15 QC and Clustering}
+dir_D15.counts <- Read10X(data.dir = "/Users/fattahilab/Desktop/Mel_10X_FASTQs/d15/results/filtered_gene_bc_matrices/HG38-PLUS")
+colnames(dir_D15.counts) <- gsub("-1", "", colnames(dir_D15.counts))
+write.csv(dir_D15.counts, "/Users/fattahilab/Desktop/Mel_10X_FASTQs/GEO Submission/Processed/dir_D15.counts.csv")
+
+dir_D15_all <- CreateSeuratObject(dir_D15.counts)
+
+#QC Metrics
+rb.genes <- rownames(dir_D15_all)[grep("^RP[SL]",rownames(dir_D15_all))]
+dir_D15_all <- PercentageFeatureSet(dir_D15_all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(dir_D15_all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+dir_D15_all$novelty.score <- novelty$Score
+
+Idents(dir_D15_all) <- "orig_ident"
+VlnPlot(dir_D15_all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(dir_D15_all, features = c("percent.mt", "percent.ribo"), ncol = 3)
+VlnPlot(dir_D15_all, features = "nCount_RNA") + geom_hline(yintercept = 5000)
+VlnPlot(dir_D15_all, features = "nFeature_RNA") + geom_hline(yintercept = c(1500, 6000))
+FeatureScatter(dir_D15_all, feature1 = "nCount_RNA", feature2 = "percent.mt")
+FeatureScatter(dir_D15_all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+FeatureScatter(dir_D15_all, feature1 = "nFeature_RNA", feature2 = "percent.mt")
+
+#Remove low quality cells
+dir_D15_all <- subset(dir_D15_all, subset = nCount_RNA > 5000 & nFeature_RNA > 1500 & nFeature_RNA < 6000)
+
+dir_D15_all <- NormalizeData(dir_D15_all)
+dir_D15_all <- FindVariableFeatures(dir_D15_all)
+s.genes <- cc.genes$s.genes
+g2m.genes <- cc.genes$g2m.genes
+dir_D15_all <- CellCycleScoring(dir_D15_all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+dir_D15_all <- ScaleData(dir_D15_all, vars.to.regress = c("novelty.score", "S.Score", "G2M.Score", "percent.ribo"))
+dir_D15_all <- RunPCA(dir_D15_all)
+ElbowPlot(dir_D15_all, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(dir_D15_all@reductions[["pca"]]@stdev[dir_D15_all@reductions[["pca"]]@stdev > 2])
+dir_D15_all <- RunUMAP(dir_D15_all, reduction = "pca", dims = 1:num.pcs)
+dir_D15_all <- FindNeighbors(dir_D15_all, dims = 1:num.pcs)
+dir_D15_all <- FindClusters(dir_D15_all, resolution = .2)
+DimPlot(dir_D15_all, reduction = "pca", label = TRUE) + theme(legend.position = "none")
+DimPlot(dir_D15_all, reduction = "umap", label = TRUE) + theme(legend.position = "none")
+
+#verify clustering not by QC metrics
+FeaturePlot(dir_D15_all, reduction = "umap", features = "nFeature_RNA")
+FeaturePlot(dir_D15_all, reduction = "umap", features = "nCount_RNA", max.cutoff = 90000)
+FeaturePlot(dir_D15_all, reduction = "umap", features = "percent.ribo")
+FeaturePlot(dir_D15_all, reduction = "umap", features = "novelty.score")
+
+#Run ALRA Gene Dropout Imputation
+dir_D15_all <- RunALRA(dir_D15_all)
+DefaultAssay(dir_D15_all) <- "RNA"
+```
+
+## T2 Mel QC and Clustering
+
+```{r T2 Mel QC and Clustering}
+indir_D59.counts <- Read10X(data.dir = "/Users/fattahilab/Desktop/Mel_10X_FASTQs/d59_indir_output/results")
+colnames(indir_D59.counts) <- gsub("-1", "", colnames(indir_D59.counts))
+indir_D59.counts <- indir_D59.counts[,which(colSums(indir_D59.counts) > 5000)]
+write.csv(indir_D59.counts, "/Users/fattahilab/Desktop/Mel_10X_FASTQs/GEO Submission/Processed/indir_D59.counts.csv")
+
+indir_D59_all <- CreateSeuratObject(indir_D59.counts)
+
+#QC Metrics
+rb.genes <- rownames(indir_D59_all)[grep("^RP[SL]",rownames(indir_D59_all))]
+indir_D59_all <- PercentageFeatureSet(indir_D59_all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(indir_D59_all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+indir_D59_all$novelty.score <- novelty$Score
+
+Idents(indir_D59_all) <- "orig.ident"
+VlnPlot(indir_D59_all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(indir_D59_all, features = "percent.ribo")
+VlnPlot(indir_D59_all, features = "nCount_RNA") + geom_hline(yintercept = 8000)
+VlnPlot(indir_D59_all, features = "nFeature_RNA") + geom_hline(yintercept = c(3000, 7000))
+FeatureScatter(indir_D59_all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+
+#Remove low quality cells
+indir_D59_all <- subset(indir_D59_all, subset = nCount_RNA > 8000 & nFeature_RNA > 3000 & nFeature_RNA < 7000)
+
+indir_D59_all <- NormalizeData(indir_D59_all)
+indir_D59_all <- FindVariableFeatures(indir_D59_all)
+s.genes <- cc.genes$s.genes
+g2m.genes <- cc.genes$g2m.genes
+indir_D59_all <- CellCycleScoring(indir_D59_all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+indir_D59_all <- ScaleData(indir_D59_all, vars.to.regress = c("S.Score", "G2M.Score", "novelty.score", "percent.ribo"))
+indir_D59_all <- RunPCA(indir_D59_all)
+ElbowPlot(indir_D59_all, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(indir_D59_all@reductions[["pca"]]@stdev[indir_D59_all@reductions[["pca"]]@stdev > 2])
+indir_D59_all <- RunUMAP(indir_D59_all, reduction = "pca", dims = 1:num.pcs)
+indir_D59_all <- FindNeighbors(indir_D59_all, dims = 1:num.pcs)
+indir_D59_all <- FindClusters(indir_D59_all, resolution = .2)
+DimPlot(indir_D59_all, reduction = "pca", label = TRUE) + theme(legend.position = "none")
+DimPlot(indir_D59_all, reduction = "umap", label = TRUE)
+
+#verify clustering not by QC metrics
+FeaturePlot(indir_D59_all, reduction = "umap", features = "nFeature_RNA")
+FeaturePlot(indir_D59_all, reduction = "umap", features = "nCount_RNA", max.cutoff = 90000)
+FeaturePlot(indir_D59_all, reduction = "umap", features = "percent.ribo")
+FeaturePlot(indir_D59_all, reduction = "umap", features = "novelty.score")
+
+#Run ALRA Gene Dropout Imputation
+indir_D59_all <- RunALRA(indir_D59_all)
+DefaultAssay(indir_D59_all) <- "RNA"
+```
+
+## T1 Mel QC and Clustering
+
+```{r T1 Mel QC and Clustering}
+dir_D30.counts <- Read10X(data.dir = "/Users/fattahilab/Desktop/Mel_10X_FASTQs/d30_dir_output/results")
+colnames(dir_D30.counts) <- gsub("-1", "", colnames(dir_D30.counts))
+dir_D30.counts <- dir_D30.counts[,which(colSums(dir_D30.counts) > 5000)]
+write.csv(dir_D30.counts, "/Users/fattahilab/Desktop/Mel_10X_FASTQs/GEO Submission/Processed/dir_D30.counts.csv")
+
+dir_D30_all <- CreateSeuratObject(dir_D30.counts)
+
+rb.genes <- rownames(dir_D30_all)[grep("^RP[SL]",rownames(dir_D30_all))]
+dir_D30_all <- PercentageFeatureSet(dir_D30_all, features = rb.genes, col.name = "percent.ribo")
+novelty <- as.data.frame(dir_D30_all@meta.data[,2:3])
+novelty$nCount_RNA <- log10(novelty$nCount_RNA)
+novelty$nFeature_RNA <- log10(novelty$nFeature_RNA)
+novelty$Score <- novelty$nFeature_RNA/novelty$nCount_RNA
+dir_D30_all$novelty.score <- novelty$Score
+
+Idents(dir_D30_all) <- "orig_ident"
+VlnPlot(dir_D30_all, features = c("nFeature_RNA", "nCount_RNA", "novelty.score"), ncol = 3)
+VlnPlot(dir_D30_all, features = "percent.ribo")
+VlnPlot(dir_D30_all, features = "nCount_RNA") + geom_hline(yintercept = 7000)
+VlnPlot(dir_D30_all, features = "nFeature_RNA") + geom_hline(yintercept = c(2000,6500))
+FeatureScatter(dir_D30_all, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+
+
+dir_D30_all <- subset(dir_D30_all, subset = nCount_RNA > 7000 & nFeature_RNA > 2000 & nFeature_RNA < 6500)
+
+dir_D30_all <- NormalizeData(dir_D30_all)
+dir_D30_all <- FindVariableFeatures(dir_D30_all)
+s.genes <- cc.genes$s.genes
+g2m.genes <- cc.genes$g2m.genes
+dir_D30_all <- CellCycleScoring(dir_D30_all, s.features = s.genes, g2m.features = g2m.genes, set.ident = TRUE)
+dir_D30_all <- ScaleData(dir_D30_all, vars.to.regress = c("novelty.score", "S.Score", "G2M.Score", "percent.ribo"))
+dir_D30_all <- RunPCA(dir_D30_all)
+ElbowPlot(dir_D30_all, ndims = 30) + geom_hline(yintercept = 2)
+num.pcs <- length(dir_D30_all@reductions[["pca"]]@stdev[dir_D30_all@reductions[["pca"]]@stdev > 2])
+dir_D30_all <- RunUMAP(dir_D30_all, reduction = "pca", dims = 1:num.pcs)
+dir_D30_all <- FindNeighbors(dir_D30_all, dims = 1:num.pcs)
+dir_D30_all <- FindClusters(dir_D30_all, resolution = .2)
+DimPlot(dir_D30_all, reduction = "pca", label = TRUE) + theme(legend.position = "none")
+DimPlot(dir_D30_all, reduction = "umap", label = TRUE) + theme(legend.position = "none")
+
+#verify clustering not by QC metrics
+FeaturePlot(dir_D30_all, reduction = "umap", features = "nFeature_RNA")
+FeaturePlot(dir_D30_all, reduction = "umap", features = "nCount_RNA", max.cutoff = 90000)
+FeaturePlot(dir_D30_all, reduction = "umap", features = "percent.ribo")
+FeaturePlot(dir_D30_all, reduction = "umap", features = "novelty.score")
+
+#Run ALRA Gene Dropout Imputation
+dir_D30_all <- RunALRA(dir_D30_all)
+DefaultAssay(dir_D30_all) <- "RNA"
+```
+
+## Cell type marker review (also used for Figure S1A)
+
+```{r Visualize Expression of CellType Markers}
+datasets <- c("D6_all", "indir_D15_all", "indir_D22_all", "indir_D30_all", "indir_D41_all", "dir_D15_all", "indir_D59_all", "dir_D30_all")
+#Cell.Type Identifiers
+premigratory.NCC <- c("PAX3", "WNT1", "LMX1A")
+migratory.NCC <- c("SOX10", "FOXD3", "MEF2C", "ETS1", "TFAP2B", "EDNRA", "NGFR", "SNAI2")
+CNSprecursor <- c("PAX6", "SIX3", "FEZF2", "EMX2", "NEUROG2")
+nonnueral.ectoderm <- c("GATA3", "DLX3", "EPCAM", "CDH1", "WNT6")
+NCC <- c("SOX10", "FOXD3", "EDNRB", "ERBB3", "ITGA4")
+mesenchymal <- c("TWIST1", "COL3A1", "PCOLCE", "PDGFRA", "PDGFRB")
+melanoblast <- c("MITF", "SOX10", "KIT", "EDNRB", "SNAI2")
+melanocyte <- c("MITF", "SOX10", "DCT", "TRPM1", "PMEL", "MLANA", "TYRP1", "TYR")
+trigeminal.placode <- c("SIX1", "POU4F1", "ISL1")
+SMP <- c("SOX10", "CAV1", "MITF")
+Schwann.Cell <- c("GFRA1", "GFRA3", "S100B", "CD44", "MBP")
+
+cell.type.annotations <- unique(c(premigratory.NCC, migratory.NCC, NCC, Schwann.Cell, CNSprecursor, nonnueral.ectoderm, trigeminal.placode, mesenchymal))
+
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  plot <- DotPlot(seur_obj, features = cell.type.annotations, assay = "RNA", scale = F)+ ggtitle("Cell Type Annotation") + theme(axis.text.x = element_text(angle = 90, vjust = .5,hjust = 1, size = 8), axis.text.y = element_text(size = 8), axis.title.y = element_blank(), axis.title.x = element_blank(), legend.text = element_text(size = 10), title = element_text(size = 18))+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))
+  plot(plot)
+}
+```
+
+## Cluster annotation
+
+```{r Rename Cluster Assignments}
+#D6
+Idents(D6_all) <- "seurat_clusters"
+cluster_levels <- c(2,0,3,1)
+D6_all@meta.data$seurat_clusters <- factor(x = Idents(D6_all), levels = cluster_levels)
+
+Idents(D6_all) <- "seurat_clusters"
+new.cluster.ids <- c("S1 NCC", "Pre-migratory NCC", "CNS Precursor", "Non-Neural Ectoderm")
+Idents(D6_all) <- plyr::mapvalues(x = Idents(D6_all), from = cluster_levels, to = new.cluster.ids)
+D6_all$Cell.Type <- Idents(D6_all)
+
+#D15
+Idents(indir_D15_all) <- "seurat_clusters"
+cluster_levels <- c(1,2,5,3,0,4)
+indir_D15_all@meta.data$seurat_clusters <- factor(x = Idents(indir_D15_all), levels = cluster_levels)
+
+Idents(indir_D15_all) <- "seurat_clusters"
+new.cluster.ids <- c("S2 NCC", "S2 NCC", "CNS Precursor", "Non-Neural Ectoderm", "Placode", "Mesenchymal")
+Idents(indir_D15_all) <- plyr::mapvalues(x = Idents(indir_D15_all), from = cluster_levels, to = new.cluster.ids)
+indir_D15_all$Cell.Type <- Idents(indir_D15_all)
+
+#D22
+Idents(indir_D22_all) <- "seurat_clusters"
+cluster_levels <- c(0,1,2,3)
+indir_D22_all@meta.data$seurat_clusters <- factor(x = Idents(indir_D22_all), levels = cluster_levels)
+
+Idents(indir_D22_all) <- "seurat_clusters"
+new.cluster.ids <- c("S3 NCC", "S3 NCC", "Placode", "Mesenchymal")
+Idents(indir_D22_all) <- plyr::mapvalues(x = Idents(indir_D22_all), from = cluster_levels, to = new.cluster.ids)
+indir_D22_all$Cell.Type <- Idents(indir_D22_all)
+
+#D30
+Idents(indir_D30_all) <- "seurat_clusters"
+cluster_levels <- c(0,1,2)
+indir_D30_all@meta.data$seurat_clusters <- factor(x = Idents(indir_D30_all), levels = cluster_levels)
+
+
+Idents(indir_D30_all) <- "seurat_clusters"
+new.cluster.ids <- c("S4 NCC", "S4 NCC", "Mesenchymal")
+Idents(indir_D30_all) <- plyr::mapvalues(x = Idents(indir_D30_all), from = cluster_levels, to = new.cluster.ids)
+indir_D30_all$Cell.Type <- Idents(indir_D30_all)
+
+#D41
+Idents(indir_D41_all) <- "seurat_clusters"
+cluster_levels <- c(0,1,2)
+indir_D41_all@meta.data$seurat_clusters <- factor(x = Idents(indir_D41_all), levels = cluster_levels)
+
+Idents(indir_D41_all) <- "seurat_clusters"
+new.cluster.ids <- c("SCP", "Mature SCs", "Mesenchymal")
+Idents(indir_D41_all) <- plyr::mapvalues(x = Idents(indir_D41_all), from = cluster_levels, to = new.cluster.ids)
+indir_D41_all$Cell.Type <- Idents(indir_D41_all)
+
+#Primed D15
+Idents(dir_D15_all) <- "seurat_clusters"
+cluster_levels <- c(0,3,2,1)
+dir_D15_all@meta.data$seurat_clusters <- factor(x = Idents(dir_D15_all), levels = cluster_levels)
+
+Idents(dir_D15_all) <- "seurat_clusters"
+new.cluster.ids <- c("Primed S2 NCC", "CNS Precursor", "Non-Neural Ectoderm", "Mesenchymal")
+Idents(dir_D15_all) <- plyr::mapvalues(x = Idents(dir_D15_all), from = cluster_levels, to = new.cluster.ids)
+dir_D15_all$Cell.Type <- Idents(dir_D15_all)
+
+#T2 Melanocytes
+cluster_levels <- c(0,1)
+Idents(indir_D59_all) <- factor(x = Idents(indir_D59_all), levels = cluster_levels)
+
+Idents(indir_D59_all) <- "seurat_clusters"
+new.cluster.ids <- c("T2 Melanocyte", "T2 Melanocyte")
+Idents(indir_D59_all) <- plyr::mapvalues(x = Idents(indir_D59_all), from = cluster_levels, to = new.cluster.ids)
+indir_D59_all$Cell.Type <- Idents(indir_D59_all)
+
+#T1 Melanocytes
+cluster_levels <- c(0,1)
+Idents(dir_D30_all) <- factor(x = Idents(dir_D30_all), levels = cluster_levels)
+
+Idents(dir_D30_all) <- "seurat_clusters"
+new.cluster.ids <- c("T1 Melanocyte", "T1 Melanocyte")
+Idents(dir_D30_all) <- plyr::mapvalues(x = Idents(dir_D30_all), from = cluster_levels, to = new.cluster.ids)
+dir_D30_all$Cell.Type <- Idents(dir_D30_all)
+```
+

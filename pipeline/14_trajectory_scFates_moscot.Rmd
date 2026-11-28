@@ -1,0 +1,741 @@
+---
+title: "hPSC NCC-to-melanocyte reference: lineage tree and temporal validation"
+author: "Ryan Samuel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+# Overview
+
+Input is the integrated reference from `pipeline/12_reference_integration_scANVI.Rmd`. This
+notebook:
+
+1. Subsets the NCC-to-melanocyte cells (off-target lineages, and by default
+   the glial branch, are dropped **after** integration, so the embedding
+   they helped anchor is kept as is; nothing is re-integrated).
+2. Builds a graph of kNN similarity within collections plus moscot
+   ancestry between consecutive collections, restricted to the subtype
+   transitions allowed by `pipeline/13_subtype_relationships.Rmd`, then a
+   diffusion space on it, and fits a scFates principal tree rooted in the
+   D15 uncommitted NCCs (the shared starting population of both
+   protocols; D6 is not included).
+3. Checks the tree against what we know (stage order, T1 tip = dir D30,
+   T2 tip = D59, T1 branch from S2/S3, T2 branch from S3/S4).
+4. Runs **moscot temporal optimal transport** along the real collection
+   days, separately for the dir and indir protocols, as a check on the
+   D30 to D41 to D59 links.
+5. Fits gene trends along the T1 and T2 paths in R with mgcv (scFates'
+   own `fit`/`test_association` call R through rpy2, which doesn't work
+   reliably when Python is itself running inside R via reticulate).
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 10, fig.height = 7)
+```
+
+# 0. Parameters
+
+```{r params}
+library(reticulate)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(mgcv)
+
+IN_DIR  <- "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/integration_S5"
+OUT_DIR <- file.path(IN_DIR, "trajectory")
+dir.create(OUT_DIR, showWarnings = FALSE, recursive = TRUE)
+
+PY_PATH <- "/sadra/fattahilab/ryan/mtools/miniconda3/envs/mel_ref/bin/python"
+use_python(PY_PATH, required = TRUE)
+
+H5AD        <- file.path(IN_DIR, "hPSC_melanocyte_reference_all.h5ad")
+EMBED       <- "X_scANVI_v2"
+KEEP_GLIAL  <- FALSE     # TRUE keeps glial_progenitor + mature_SC in the tree
+N_NODES     <- 300       # principal tree nodes
+PPT_LAMBDA  <- 100
+SEED        <- 1
+```
+
+# 1. Lineage subset and combined kNN + moscot graph
+
+The integrated latent leaves timepoints as islands where no intermediate
+cells were sampled (D41, D59). Each timepoint was split from the
+previous one, so moscot couplings between consecutive collections are added
+as edges: kNN similarity within timepoints plus OT ancestry between them.
+
+```{python subset}
+import numpy as np, pandas as pd, scanpy as sc, anndata as ad, scipy.sparse as sp
+import scFates as scf
+import matplotlib.pyplot as plt
+import seaborn as sns
+from scipy.sparse.csgraph import connected_components
+from moscot.problems.time import TemporalProblem
+
+adata_all = sc.read_h5ad(r.H5AD)
+EMBED = r.EMBED
+OT_WEIGHT = 1.0   # strength of moscot ancestry edges relative to kNN edges (sensitivity: 0.25, 0.5, 2)
+OT_TOPK   = 10    # keep each cell's 10 strongest descendants
+# Subtype-level mask from 02a: OT edges are kept only between subtype pairs marked allowed there.
+# Set to None to run unmasked (for comparison).
+TRANSITION_MASK = f"{r.IN_DIR}/pair_matching/allowed_transitions.csv"
+
+lineage_keep = ["uncommitted_S2", "uncommitted_S3", "uncommitted_S4",
+                "T1_progenitor", "T2_progenitor", "S5_hub",
+                "T1_mel", "T2_mel"]
+if r.KEEP_GLIAL:
+    lineage_keep += ["glial_progenitor", "mature_SC"]
+
+lin = adata_all[adata_all.obs.lineage_state.isin(lineage_keep)].copy()
+lin.obs["lineage_state"] = lin.obs["lineage_state"].cat.remove_unused_categories()
+print(lin.obs.groupby(["sample", "lineage_state"], observed=True).size().unstack(fill_value=0))
+
+# kNN graph in the integrated latent
+sc.pp.neighbors(lin, use_rep=EMBED, n_neighbors=30, random_state=0)
+C_knn = lin.obsp["connectivities"].tocsr()
+n_comp, comp = connected_components(C_knn, directed=False)
+lin.obs["knn_component"] = pd.Categorical(comp.astype(str))
+print("kNN graph components:", n_comp)
+if n_comp > 1:
+    print(pd.crosstab(lin.obs["lineage_state"], lin.obs["knn_component"]))
+
+# moscot couplings along the collection design. The two D15 samples are the shared start: they're
+# joined to each other by kNN edges (same populations, aligned by the integration), not by transport.
+tcode = {"indir_D15_all": 15.0, "indir_D22_all": 22.0, "indir_D30_all": 30.0,
+         "indir_D41_all": 41.0, "indir_D59_all": 59.0, "dir_D15_all": 15.5, "dir_D30_all": 30.5}
+lin.obs["tcode"] = lin.obs["sample"].astype(str).map(tcode).astype(float)
+pairs = [(15.0, 22.0), (22.0, 30.0), (30.0, 41.0), (41.0, 59.0),   # indir
+         (15.5, 30.5)]                                              # dir
+pairs = [p for p in pairs if set(p) <= set(lin.obs.tcode.unique())]
+
+tp_lin = TemporalProblem(lin)
+tp_lin = tp_lin.score_genes_for_marginals(gene_set_proliferation="human", gene_set_apoptosis="human")
+tp_lin = tp_lin.prepare(time_key="tcode", joint_attr=EMBED, policy="explicit", subset=pairs)
+tp_lin = tp_lin.solve(epsilon=1e-3, tau_a=0.95, scale_cost="mean")
+
+import os
+allowed = None
+if TRANSITION_MASK and os.path.exists(TRANSITION_MASK):
+    m = pd.read_csv(TRANSITION_MASK)
+    allowed = {(a, b, c, d) for a, b, c, d, ok in zip(m.earlier_sample, m.later_sample, m.earlier_label,
+                                                      m.later_label, m.allowed.astype(bool)) if ok}
+    print(f"Transition mask: {len(allowed)} allowed subtype transitions from {TRANSITION_MASK}")
+elif TRANSITION_MASK:
+    print("No transition mask found at", TRANSITION_MASK, "- running unmasked")
+
+pos = pd.Series(np.arange(lin.n_obs), index=lin.obs_names)
+rows, cols, vals, mask_report = [], [], [], []
+for key in pairs:
+    prob = tp_lin.problems[key]
+    P = np.asarray(prob.solution.transport_matrix)
+    P = P / P.sum(1, keepdims=True)
+    src_obs, tgt_obs = lin.obs.loc[prob.adata_src.obs_names], lin.obs.loc[prob.adata_tgt.obs_names]
+    s_samp, t_samp = src_obs["sample"].astype(str).iloc[0], tgt_obs["sample"].astype(str).iloc[0]
+    pair_masked = allowed is not None and any(a == s_samp and b == t_samp for a, b, _, _ in allowed)
+    if allowed is not None and not pair_masked:
+        print(f"WARNING: no allowed transitions listed for {s_samp} > {t_samp}; this pair is left unmasked")
+    if pair_masked:
+        s_lab, t_lab = src_obs["lineage_state"].astype(str).values, tgt_obs["lineage_state"].astype(str).values
+        us, ut = np.unique(s_lab), np.unique(t_lab)
+        Amask = np.array([[(s_samp, t_samp, a, b) in allowed for b in ut] for a in us])
+        M = Amask[np.searchsorted(us, s_lab)][:, np.searchsorted(ut, t_lab)]
+        mask_report.append(pd.DataFrame({"pair": f"{s_samp} > {t_samp}", "source": s_lab, "kept": (P * M).sum(1)}))
+        P = P * M
+        has = P.sum(1) > 0                                      # cells with no allowed target get no OT edge
+        P[has] = P[has] / P[has].sum(1, keepdims=True)
+    else:
+        has = np.ones(P.shape[0], bool)
+    k = min(OT_TOPK, P.shape[1])
+    top = np.argpartition(-P, k - 1, axis=1)[:, :k]
+    w = np.take_along_axis(P, top, 1)
+    w = np.divide(w, w.sum(1, keepdims=True), out=np.zeros_like(w), where=w.sum(1, keepdims=True) > 0)
+    src = pos[prob.adata_src.obs_names].values; tgt = pos[prob.adata_tgt.obs_names].values
+    rows.append(np.repeat(src[has], k)); cols.append(tgt[top[has]].ravel()); vals.append(w[has].ravel())
+
+if mask_report:
+    # share of the unmasked transport that already agreed with the mask, by source subtype
+    rep_df = pd.concat(mask_report)
+    print("\nShare of transported mass on allowed transitions (mean per source subtype):")
+    print(rep_df.groupby(["pair", "source"], observed=True)["kept"].mean().round(2).unstack().to_string())
+C_ot = sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=C_knn.shape)
+C_ot = (C_ot + C_ot.T) / 2
+scale = np.median(np.asarray(C_knn.sum(1)).ravel())
+
+A = sp.csr_matrix(C_knn + OT_WEIGHT * scale * C_ot)
+n_comp_all, comp_all = connected_components(A, directed=False)
+print("components after adding OT edges:", n_comp_all)
+if n_comp_all > 1:
+    print("WARNING: the graph is still split. Pieces by subtype (a mask that blocks every exit from a "
+          "subtype cuts it off):")
+    print(pd.crosstab(lin.obs["lineage_state"], pd.Series(comp_all, index=lin.obs_names, name="component")))
+lin.obsp["connectivities_knn"] = C_knn
+lin.obsp["connectivities"] = A
+```
+
+## 1b. Inspect diffusion components
+
+Computes `N_DC_INSPECT` diffusion components on the combined graph and
+shows, for each one:
+
+* **eigenvalue** (slow, large-scale structure first; values ≥ 0.999 come
+  from near-disconnected pieces and get hugely up-weighted by multiscale
+  scaling, so treat them with suspicion)
+* **mean value per lineage state** (heatmap, states in expected order) and
+  the full distribution per state (boxplots): which transitions each DC
+  separates
+* **how much each DC is explained by lineage state vs by sample within a
+  state** (a DC driven by sample-within-state is batch-like), and its
+  correlation with collection day, depth, ribosomal fraction and cell cycle
+
+```{python dc_inspect, fig.width=14, fig.height=6}
+N_DC_INSPECT = 20
+sc.tl.diffmap(lin, n_comps=N_DC_INSPECT + 1)
+ev_all, V = lin.uns["diffmap_evals"], lin.obsm["X_diffmap"]
+dc = pd.DataFrame(V[:, 1:], index=lin.obs_names, columns=[f"DC{i}" for i in range(1, V.shape[1])])
+ev = pd.Series(ev_all[1:], index=dc.columns)              # DC0 is the trivial eigenvector
+
+expected = ["uncommitted_S2", "T1_progenitor", "T1_mel",
+            "uncommitted_S3", "T2_progenitor", "uncommitted_S4", "glial_progenitor",
+            "S5_hub", "mature_SC", "T2_mel"]
+order = [s for s in expected if s in lin.obs.lineage_state.cat.categories]
+state = lin.obs["lineage_state"].astype(str)
+pal = dict(zip(order, sns.color_palette("tab20", len(order))))
+
+# 1. eigenvalues
+fig, ax = plt.subplots(figsize=(10, 2.8))
+ax.plot(range(1, len(ev) + 1), ev.values, "o-")
+ax.axhline(0.999, ls="--", c="grey"); ax.set_xticks(range(1, len(ev) + 1))
+ax.set_xlabel("diffusion component"); ax.set_ylabel("eigenvalue"); ax.set_title("Diffusion eigenvalues")
+plt.tight_layout(); plt.show()
+
+# 2. mean per lineage state (z-scored per DC)
+means = dc.groupby(state).mean().reindex(order)
+z = (means - means.mean()) / means.std()
+fig, ax = plt.subplots(figsize=(14, 5))
+sns.heatmap(z.T, cmap="RdBu_r", center=0, ax=ax, cbar_kws={"label": "z-scored mean DC value"})
+ax.set_xlabel(""); ax.set_title("Mean DC value per lineage state")
+plt.tight_layout(); plt.show()
+
+# 3. diagnostics table
+def eta2(x, g):
+    x = np.asarray(x, float); g = np.asarray(g)
+    gm = pd.Series(x).groupby(g).transform("mean").values
+    return 1 - ((x - gm) ** 2).sum() / ((x - x.mean()) ** 2).sum()
+
+o = lin.obs
+indir = o.protocol.isin(["indir", "shared"]).values
+dirp  = o.protocol.isin(["dir", "shared"]).values
+diag = []
+for c in dc.columns:
+    x = dc[c].values
+    resid = x - pd.Series(x).groupby(state.values).transform("mean").values
+    diag.append(dict(
+        DC=c, eigenvalue=round(ev[c], 4),
+        eta2_lineage_state=round(eta2(x, state), 3),
+        eta2_sample_within_state=round(eta2(resid, o["sample"].astype(str)), 3),
+        rho_day_indir=round(pd.Series(x[indir]).corr(pd.Series(o.day.values[indir]), method="spearman"), 2),
+        rho_day_dir=round(pd.Series(x[dirp]).corr(pd.Series(o.day.values[dirp]), method="spearman"), 2),
+        **{f"rho_{v}": round(pd.Series(x).corr(pd.Series(o[v].values), method="spearman"), 2)
+           for v in ["nCount_RNA", "percent.ribo", "S.Score", "G2M.Score"] if v in o}))
+dc_diag = pd.DataFrame(diag).set_index("DC")
+dc_diag.to_csv(f"{r.OUT_DIR}/diffusion_component_diagnostics.csv")
+print(dc_diag.to_string())
+```
+
+Distribution of every DC across lineage states:
+
+```{python dc_boxplots, fig.width=16, fig.height=20}
+ncol = 4; nrow = int(np.ceil(dc.shape[1] / ncol))
+fig, axs = plt.subplots(nrow, ncol, figsize=(4.2 * ncol, 3.6 * nrow), sharex=True)
+for ax, c in zip(axs.ravel(), dc.columns):
+    sns.boxplot(x=state, y=dc[c], order=order, palette=pal, hue=state, legend=False,
+                showfliers=False, ax=ax, linewidth=0.6)
+    ax.set_title(f"{c}  (ev {ev[c]:.3f})", fontsize=10); ax.set_xlabel(""); ax.set_ylabel("")
+    ax.tick_params(axis="x", rotation=90, labelsize=7)
+for ax in axs.ravel()[dc.shape[1]:]: ax.axis("off")
+plt.tight_layout(); plt.show()
+```
+
+Pairwise view of any DCs you want to compare (edit `PAIR_DCS`):
+
+```{python dc_pairs, fig.width=12, fig.height=12}
+PAIR_DCS = [1, 2, 3, 4]
+sub = dc[[f"DC{i}" for i in PAIR_DCS]].copy()
+sub["lineage_state"] = state.values
+sub = sub.sample(min(6000, len(sub)), random_state=0)
+g = sns.pairplot(sub, hue="lineage_state", hue_order=order, palette=pal,
+                 plot_kws=dict(s=3, linewidth=0, alpha=0.6), diag_kind="kde", corner=True)
+plt.show()
+```
+
+```{python dc_scatter, fig.width=20, fig.height=10}
+N_PAIRS = 10          # DC1-DC2 ... DC10-DC11; can't exceed N_DC_INSPECT - 1
+NCOL    = 5
+rng     = np.random.default_rng(0)
+shuffle = rng.permutation(lin.n_obs)   # random draw order so no group is always hidden underneath
+
+samp = lin.obs["sample"].astype(str)
+samp_order = [s for s in ["dir_D15_all", "indir_D15_all", "indir_D22_all", "dir_D30_all",
+                          "indir_D30_all", "indir_D41_all", "indir_D59_all"] if s in samp.unique()]
+pal_s = dict(zip(samp_order, sns.color_palette("tab10", len(samp_order))))
+
+def dc_pair_grid(labels, levels, palette, title):
+    nrow = int(np.ceil(N_PAIRS / NCOL))
+    fig, axs = plt.subplots(nrow, NCOL, figsize=(4 * NCOL, 4 * nrow))
+    lab = labels.values[shuffle]
+    cols = np.array([palette[l] for l in lab])
+    for i, ax in enumerate(np.ravel(axs)):
+        if i >= N_PAIRS:
+            ax.axis("off"); continue
+        x, y = f"DC{i + 1}", f"DC{i + 2}"
+        ax.scatter(dc[x].values[shuffle], dc[y].values[shuffle], c=cols, s=1, linewidths=0, rasterized=True)
+        ax.set_xlabel(f"{x} (ev {ev[x]:.3f})", fontsize=9); ax.set_ylabel(f"{y} (ev {ev[y]:.3f})", fontsize=9)
+        ax.set_xticks([]); ax.set_yticks([])
+    handles = [plt.Line2D([], [], marker="o", ls="", color=palette[l], label=l, markersize=6) for l in levels]
+    fig.legend(handles=handles, loc="center left", bbox_to_anchor=(1.0, 0.5), frameon=False, fontsize=9)
+    fig.suptitle(title, fontsize=13)
+    plt.tight_layout(); plt.show()
+
+dc_pair_grid(state, order, pal, "Diffusion components coloured by lineage state")
+dc_pair_grid(samp, samp_order, pal_s, "Diffusion components coloured by sample")
+```
+
+
+## 1c. Choose components and build the downstream space
+
+Set `DC_USE` from the plots above. Good components separate lineage states
+along the expected order (high `eta2_lineage_state`) and are not mostly
+sample-within-state, depth, ribosomal or cell cycle. `MULTISCALE = True`
+weights each DC by λ/(1-λ) (Palantir/scFates style), which strongly
+favours slow components; set it to `False` to weight the chosen DCs equally.
+
+The layout follows the manuscript: kNN on the chosen DCs (n = 50), PAGA,
+then PAGA-initialised ForceAtlas2. The tree in section 2 is fitted on the
+same chosen space.
+
+
+
+
+```{python dc_select}
+DC_USE     = [1, 2]   # <- set after inspecting
+MULTISCALE = True
+
+cols_use = [f"DC{i}" for i in DC_USE]
+bad = [c for c in cols_use if ev[c] >= 0.999]
+if bad:
+    print("Dropping DCs with eigenvalue >= 0.999 (disconnected pieces):", bad)
+    cols_use = [c for c in cols_use if c not in bad]
+if not cols_use:
+    raise ValueError("All chosen DCs come from disconnected pieces of the graph. Fix the graph first "
+                     "(see the components warning in section 1) or choose other DCs.")
+lam = ev[cols_use].values
+X_sel = dc[cols_use].values * (lam / (1 - lam)) if MULTISCALE else dc[cols_use].values
+lin.obsm["X_diffusion_multiscale"] = X_sel        # name the tree chunk reads
+lin.uns["dc_selection"] = {"DC_USE": DC_USE, "MULTISCALE": MULTISCALE, "OT_WEIGHT": OT_WEIGHT}
+
+sc.pp.neighbors(lin, use_rep="X_diffusion_multiscale", n_neighbors=50,
+                key_added="dc", random_state=0)
+sc.tl.paga(lin, groups="lineage_state", neighbors_key="dc")
+sc.pl.paga(lin, show=True); plt.show()          # also computes the PAGA positions draw_graph starts from
+sc.tl.draw_graph(lin, init_pos="paga", neighbors_key="dc", random_state=0)
+sc.pl.draw_graph(lin, color=["lineage_state", "sample"], wspace=0.5, show=False)
+plt.show()
+```
+
+
+# 2. Principal tree
+
+`explore_sigma` picks the sigma at the elbow of the node-to-cell distance
+curve. If the tree comes out over-branched, raise `PPT_LAMBDA` or lower
+`N_NODES`; if branches are missing, do the reverse.
+
+```{python}
+import anndata as ad
+import scFates as scf
+
+SIGMAS = [0.065, 0.066, 0.068, 0.07]
+SWEEP_NODES = 250
+PPT_LAMBDA = 1
+REP        = "X_diffusion_multiscale"
+
+emb = lin.obsm["X_draw_graph_fa"]
+fig, axs = plt.subplots(1, len(SIGMAS), figsize=(6.5 * len(SIGMAS), 6))
+summary = []
+
+for ax, s in zip(np.atleast_1d(axs), SIGMAS):
+    t = ad.AnnData(X=np.zeros((lin.n_obs, 1), dtype=np.float32),
+                   obs=lin.obs[["lineage_state"]].copy())
+    t.obsm["X_rep"] = lin.obsm[REP]
+    scf.tl.tree(t, method="ppt", Nodes=SWEEP_NODES, use_rep="X_rep",
+                ppt_sigma=s, ppt_lambda=PPT_LAMBDA, seed=1)
+
+    R   = t.obsm["X_R"]
+    pos = (R.T @ emb) / R.sum(0)[:, None]          # node positions in FA space
+    B   = t.uns["graph"]["B"]
+    B   = np.asarray(B.todense()) if hasattr(B, "todense") else np.asarray(B)
+    tips, forks = list(t.uns["graph"]["tips"]), list(t.uns["graph"]["forks"])
+
+    ax.scatter(emb[:, 0], emb[:, 1], s=1, c="lightgrey", rasterized=True)
+    for a, b in zip(*np.nonzero(np.triu(B))):
+        ax.plot(pos[[a, b], 0], pos[[a, b], 1], c="k", lw=1.5)
+    ax.scatter(pos[tips, 0],  pos[tips, 1],  c="red",  s=60, zorder=3, label="tip")
+    ax.scatter(pos[forks, 0], pos[forks, 1], c="blue", s=60, zorder=3, label="fork")
+    ax.set_title(f"sigma {s}: {len(tips)} tips, {len(forks)} forks")
+    ax.set_xticks([]); ax.set_yticks([])
+
+    nearest = R.argmax(1)
+    for tip in tips:
+        labs = t.obs["lineage_state"][nearest == tip]
+        top = labs.value_counts(normalize=True)
+        summary.append({"sigma": s, "tip": tip, "n_cells": len(labs),
+                        "top_state": top.index[0] if len(top) else None,
+                        "frac": round(top.iloc[0], 2) if len(top) else None})
+
+axs[0].legend(loc="lower left")
+plt.tight_layout(); plt.show()
+print(pd.DataFrame(summary).to_string(index=False))
+```
+
+```{python}
+DC_USE     = [1, 2]
+MULTISCALE = False
+
+cols_use = [f"DC{i}" for i in DC_USE]
+X_sel = dc[cols_use].values
+X_sel = X_sel / X_sel.std()                        # one global factor, shape unchanged
+lin.obsm["X_diffusion_multiscale"] = X_sel         # name the tree chunk reads
+lin.obsm["X_dc12"] = X_sel                         # for plotting the tree on its own space
+lin.uns["dc_selection"] = {"DC_USE": DC_USE, "MULTISCALE": MULTISCALE,
+                           "OT_WEIGHT": OT_WEIGHT, "scaled_by_global_sd": True}
+```
+
+```{python}
+SIGMAS = [0.05, 0.1, 0.2, 0.3, 0.5]
+REP    = "X_dc12"
+emb    = lin.obsm["X_dc12"]
+
+fig, axs = plt.subplots(1, len(SIGMAS), figsize=(6.5 * len(SIGMAS), 6))
+summary = []
+
+for ax, s in zip(np.atleast_1d(axs), SIGMAS):
+    t = ad.AnnData(X=np.zeros((lin.n_obs, 1), dtype=np.float32),
+                   obs=lin.obs[["lineage_state"]].copy())
+    t.obsm["X_rep"] = lin.obsm[REP]
+    scf.tl.tree(t, method="ppt", Nodes=SWEEP_NODES, use_rep="X_rep",
+                ppt_sigma=s, ppt_lambda=PPT_LAMBDA, seed=1)
+
+    R   = t.obsm["X_R"]
+    pos = (R.T @ emb) / R.sum(0)[:, None]          # node positions in FA space
+    B   = t.uns["graph"]["B"]
+    B   = np.asarray(B.todense()) if hasattr(B, "todense") else np.asarray(B)
+    tips, forks = list(t.uns["graph"]["tips"]), list(t.uns["graph"]["forks"])
+
+    ax.scatter(emb[:, 0], emb[:, 1], s=1, c="lightgrey", rasterized=True)
+    for a, b in zip(*np.nonzero(np.triu(B))):
+        ax.plot(pos[[a, b], 0], pos[[a, b], 1], c="k", lw=1.5)
+    ax.scatter(pos[tips, 0],  pos[tips, 1],  c="red",  s=60, zorder=3, label="tip")
+    ax.scatter(pos[forks, 0], pos[forks, 1], c="blue", s=60, zorder=3, label="fork")
+    ax.set_title(f"sigma {s}: {len(tips)} tips, {len(forks)} forks")
+    ax.set_xticks([]); ax.set_yticks([])
+
+    nearest = R.argmax(1)
+    for tip in tips:
+        labs = t.obs["lineage_state"][nearest == tip]
+        top = labs.value_counts(normalize=True)
+        summary.append({"sigma": s, "tip": tip, "n_cells": len(labs),
+                        "top_state": top.index[0] if len(top) else None,
+                        "frac": round(top.iloc[0], 2) if len(top) else None})
+
+axs[0].legend(loc="lower left")
+plt.tight_layout(); plt.show()
+print(pd.DataFrame(summary).to_string(index=False))
+```
+
+
+```{python tree}
+REP        = "X_diffusion_multiscale"   # scaled DC1/DC2 from dc_select
+BASIS      = "dc12"                     # plot the tree on the space it was fitted in
+TREE_SIGMA = 0.2                        # from the sigma sweep
+TREE_NODES = 250                        # same as the sweep
+TREE_LAM   = 1.0
+TREE_SEED  = 1                          # same as the sweep, so the topology matches
+
+scf.tl.tree(lin, method="ppt", Nodes=TREE_NODES, use_rep=REP,
+            ppt_sigma=TREE_SIGMA, ppt_lambda=TREE_LAM, ppt_nsteps=200,
+            seed=TREE_SEED)
+
+tips  = list(lin.uns["graph"]["tips"])
+forks = list(lin.uns["graph"]["forks"])
+R       = lin.obsm["X_R"]
+nearest = R.argmax(1)
+
+tip_tab = pd.DataFrame([
+    {"tip": tp, "n_cells": int((nearest == tp).sum()),
+     **lin.obs["lineage_state"][nearest == tp].value_counts(normalize=True)
+          .round(2).head(2).rename(lambda s: f"top: {s}").to_dict()}
+    for tp in tips]).fillna("")
+print(f"{len(tips)} tips, {len(forks)} forks")
+print(tip_tab.to_string(index=False))
+if len(tips) != 3 or len(forks) != 1:
+    print("WARNING: expected 3 tips and 1 fork. Check the plots before going on "
+          "(nsteps differs from the sweep, so a small spur can appear; scf.tl.cleanup can prune it).")
+
+# Root = the tip where the D15 uncommitted S2 cells sit (start of both trajectories).
+# Falls back to the node with the most S2 cells if no tip is mostly S2.
+s2 = (lin.obs["lineage_state"] == "uncommitted_S2").values
+s2_share = {tp: s2[nearest == tp].mean() if (nearest == tp).any() else 0 for tp in tips}
+root_node = max(s2_share, key=s2_share.get)
+if s2_share[root_node] < 0.5:
+    root_node = int(np.argmax(R[s2].mean(axis=0)))
+    print(f"No tip is mostly S2; rooting at interior node {root_node}")
+print("root node:", root_node, "| S2 share at root:", round(s2_share.get(root_node, np.nan), 2))
+
+scf.tl.root(lin, root_node)
+scf.tl.pseudotime(lin, n_jobs=8, n_map=100, seed=TREE_SEED)
+scf.tl.dendrogram(lin)
+
+# Sanity checks: segments and pseudotime order by state
+print(pd.crosstab(lin.obs["lineage_state"], lin.obs["seg"]))
+print(lin.obs.groupby("lineage_state")["t"].median().sort_values().round(3))
+
+# Plots
+scf.pl.graph(lin, basis=BASIS, show=False); plt.gca().set_aspect("equal"); plt.show()
+scf.pl.trajectory(lin, basis=BASIS, show=False); plt.gca().set_aspect("equal"); plt.show()
+
+fig, axs = plt.subplots(1, 3, figsize=(21, 6.5))
+for ax, c in zip(axs, ["t", "milestones", "lineage_state"]):
+    sc.pl.embedding(lin, basis=BASIS, color=c, ax=ax, show=False, legend_loc="right margin")
+    ax.set_aspect("equal")
+fig.subplots_adjust(wspace=0.6); plt.show()
+
+scf.pl.dendrogram(lin, color="lineage_state", show=False); plt.show()
+```
+
+
+# 3. Does the tree match the known biology?
+
+```{python tree_checks}
+obs = lin.obs
+
+# (a) composition of each milestone; tips should be dominated by single endpoints
+ms_comp = pd.crosstab(obs["milestones"], obs["lineage_state"], normalize="index").round(2)
+ms_comp.to_csv(f"{r.OUT_DIR}/milestone_composition.csv")
+
+# (b) automatic tip identity
+tip_ms  = {str(m): int(n) for m, n in lin.uns["graph"]["milestones"].items()}
+tip_set = {int(x) for x in tips}
+root_ms = next((m for m, n in tip_ms.items() if n == root_node), str(root_node))
+term_ms = [m for m, n in tip_ms.items() if n in tip_set and n != root_node]
+share   = ms_comp.loc[[m for m in term_ms if m in ms_comp.index]]
+t1_tip  = share["T1_mel"].idxmax() if "T1_mel" in share else None
+t2_tip  = share["T2_mel"].idxmax() if "T2_mel" in share else None
+print("root milestone:", root_ms, "| T1 tip:", t1_tip, "| T2 tip:", t2_tip)
+if t1_tip == t2_tip:
+    print("WARNING: T1 and T2 melanocytes end on the SAME tip. Check the integration "
+          "controls in notebook 01 before trusting anything downstream.")
+
+# (c) pseudotime order along each branch
+expected_paths = {
+    "T1": ["uncommitted_S2", "T1_progenitor", "T1_mel"],
+    "T2": ["uncommitted_S2", "uncommitted_S3", "uncommitted_S4", "T2_progenitor", "S5_hub", "T2_mel"],
+}
+t_med = obs.groupby("lineage_state", observed=True)["t"].median()
+for nm, order in expected_paths.items():
+    v = t_med.reindex([s for s in order if s in t_med.index]).round(3)
+    flag = "OK" if v.is_monotonic_increasing else "NOT monotonic"
+    print(f"{nm}: " + " < ".join(f"{s} ({x})" for s, x in v.items()) + f"   [{flag}]")
+t_by_state = t_med.sort_values().round(3)
+
+# (d) pseudotime vs real collection day within each protocol (Spearman)
+from scipy.stats import spearmanr
+day_cor = {p: round(spearmanr(obs.loc[obs.protocol.isin([p, "shared"]), "day"],
+                              obs.loc[obs.protocol.isin([p, "shared"]), "t"])[0], 3)
+           for p in ["dir", "indir"]}
+print("Spearman(pseudotime, collection day):", day_cor)
+ms_comp
+```
+
+```{python tree_checks_out}
+t_by_state
+```
+
+## Extract the T1 and T2 paths
+
+```{python paths}
+# Cells whose nearest tree node lies on the shortest path from the root to each tip
+import networkx as nx
+B = lin.uns["graph"]["B"]
+B = np.asarray(B.todense()) if hasattr(B, "todense") else np.asarray(B)
+G_tree = nx.from_numpy_array(B)
+cell_node = np.asarray(lin.obsm["X_R"]).argmax(axis=1)
+paths = {}
+for nm, tip in [("T1", t1_tip), ("T2", t2_tip)]:
+    if tip is None: continue
+    path_nodes = set(nx.shortest_path(G_tree, root_node, tip_ms[tip]))
+    on = np.isin(cell_node, list(path_nodes))
+    paths[nm] = set(lin.obs_names[on])
+    print(f"{nm} path: {on.sum()} cells, {len(path_nodes)} nodes")
+    print(lin.obs.loc[on, "lineage_state"].value_counts().loc[lambda s: s > 0])
+
+lin.obs["on_T1_path"] = lin.obs_names.isin(paths.get("T1", set()))
+lin.obs["on_T2_path"] = lin.obs_names.isin(paths.get("T2", set()))
+lin.write_h5ad(f"{r.OUT_DIR}/lineage_tree.h5ad", compression="gzip")
+```
+
+# 4. moscot temporal OT along the real collection days
+
+Run separately for each protocol, since dir and indir share day labels. Uses all cells (including off-target lineages) so mass
+isn't forced from NCCs into the wrong targets, with birth/death priors
+from proliferation and apoptosis scores and unbalanced marginals
+(`tau_a < 1`) to allow for growth differences.
+
+**How to read the tables:** in both kinds, rows are states at the earlier
+day and columns are states at the later day.
+
+* `*_descendants` (forward): **each row sums to 1**, where the descendants
+  of that earlier state end up.
+* `*_ancestors` (backward): **each column sums to 1**, where the cells of
+  that later state came from. Read down the column of interest (e.g. the
+  `T2_mel` column of `indir_D41_to_D59_ancestors`).
+
+Caveat: D59 has no shared anchor population in the integration, so the
+D41 to D59 coupling depends on how the model placed D59 in the latent
+space. Treat it as relative (which D41 subtype is *closest*), not as an
+absolute fate probability.
+
+```{python moscot}
+from moscot.problems.time import TemporalProblem
+
+chains = {
+    "indir": ["indir_D15_all", "indir_D22_all", "indir_D30_all", "indir_D41_all", "indir_D59_all"],
+    "dir":   ["dir_D15_all", "dir_D30_all"],
+}
+transitions = {}
+for proto, samples in chains.items():
+    a = adata_all[adata_all.obs["sample"].isin(samples)].copy()
+    a.obs["day"] = a.obs["day"].astype(float)
+    a.obs["lineage_state"] = a.obs["lineage_state"].cat.remove_unused_categories()
+    tp = TemporalProblem(a)
+    tp = tp.score_genes_for_marginals(gene_set_proliferation="human", gene_set_apoptosis="human")
+    tp = tp.prepare(time_key="day", joint_attr=EMBED)
+    tp = tp.solve(epsilon=1e-3, tau_a=0.95, scale_cost="mean")
+    days = sorted(a.obs["day"].unique())
+    for d0, d1 in zip(days[:-1], days[1:]):
+        for fwd in (True, False):
+            ct = tp.cell_transition(source=d0, target=d1,
+                                    source_groups="lineage_state", target_groups="lineage_state",
+                                    forward=fwd, key_added=None)
+            key = f"{proto}_D{int(d0)}_to_D{int(d1)}_{'descendants' if fwd else 'ancestors'}"
+            transitions[key] = ct
+            ct.round(3).to_csv(f"{r.OUT_DIR}/moscot_{key}.csv")
+
+print(list(transitions))
+```
+
+Key questions and the table that answers each:
+
+```{python moscot_key_tables}
+show = {
+  "dir D15 to D30: which D15 states give T1 melanocytes?":          "dir_D15_to_D30_ancestors",
+  "D22 to D30: which D22 states feed the D30 states?":              "indir_D22_to_D30_ancestors",
+  "D30 to D41: which S4 states feed the S5 hub and mature SCs?":    "indir_D30_to_D41_ancestors",
+  "D41 to D59: what gives T2 melanocytes?":                         "indir_D41_to_D59_ancestors",
+}
+for q, k in show.items():
+    print("\n" + q); print(transitions[k].round(2))
+```
+
+```{python moscot_heatmaps, fig.width=14, fig.height=10}
+import seaborn as sns
+fig, axs = plt.subplots(2, 2, figsize=(16, 11))
+for ax, (q, k) in zip(axs.ravel(), show.items()):
+    sns.heatmap(transitions[k], annot=True, fmt=".2f", cmap="viridis", ax=ax, cbar=False)
+    ax.set_title(k, fontsize=10)
+plt.tight_layout(); plt.show()
+```
+
+# 5. Gene trends along the T1 and T2 paths (R, mgcv)
+
+```{python export_for_r}
+tr_df = lin.obs[["sample", "day", "lineage_state", "t", "seg", "milestones",
+                 "on_T1_path", "on_T2_path"]].copy()
+
+# diffusion components: scaled (the space the tree was fitted in) and raw
+X2 = lin.obsm["X_dc12"]
+tr_df["DC1"], tr_df["DC2"] = X2[:, 0], X2[:, 1]
+dc_raw = dc.loc[lin.obs_names, ["DC1", "DC2"]].values
+tr_df["DC1_raw"], tr_df["DC2_raw"] = dc_raw[:, 0], dc_raw[:, 1]
+
+# FA layout, if one was computed
+if "X_draw_graph_fa" in lin.obsm:
+    tr_df["FA1"], tr_df["FA2"] = lin.obsm["X_draw_graph_fa"][:, 0], lin.obsm["X_draw_graph_fa"][:, 1]
+
+tr_df = tr_df.reset_index(names="cell")
+for c in ["sample", "lineage_state", "seg", "milestones"]:
+    tr_df[c] = tr_df[c].astype(str)
+
+trend_genes = [g for g in ["SOX10", "PAX3", "FOXD3", "SOX9", "NGFR", "SOX2", "ERBB3", "PLP1", "POU3F1",
+                           "MITF", "DCT", "PMEL", "TYR", "MLANA", "KIT", "EDNRB", "CD44",
+                           "TFAP2C", "FOXO4", "ETV3", "NGF", "ICAM1"] if g in lin.var_names]
+expr = lin[:, trend_genes].X            # log-normalized
+expr = expr.toarray() if hasattr(expr, "toarray") else np.asarray(expr)
+expr_df = pd.DataFrame(expr, columns=trend_genes)
+```
+
+```{r gene_trends, fig.width=16, fig.height=12}
+tr   <- py$tr_df
+expr <- py$expr_df
+dat  <- bind_cols(tr, expr)
+write.csv(tr, file.path(OUT_DIR, "pseudotime_per_cell.csv"), row.names = FALSE)
+
+long <- dat %>%
+  select(cell, t, on_T1_path, on_T2_path, all_of(colnames(expr))) %>%
+  pivot_longer(all_of(colnames(expr)), names_to = "gene", values_to = "expr") %>%
+  pivot_longer(c(on_T1_path, on_T2_path), names_to = "path", values_to = "on") %>%
+  filter(on) %>% mutate(path = sub("on_(T[12])_path", "\\1", path))
+
+fits <- long %>% group_by(gene, path) %>% group_modify(function(d, k) {
+  m  <- gam(expr ~ s(t, k = 6), data = d)
+  tg <- seq(min(d$t), max(d$t), length.out = 100)
+  data.frame(t = tg, fit = predict(m, newdata = data.frame(t = tg)))
+}) %>% ungroup()
+
+ggplot(fits, aes(t, fit, colour = path)) + geom_line(linewidth = 1) +
+  facet_wrap(~gene, scales = "free_y", ncol = 6) +
+  scale_colour_manual(values = c(T1 = "#86A9D6", T2 = "#CE8EB9")) +
+  labs(x = "pseudotime", y = "fitted log expression") + theme_classic()
+```
+
+```{r tree_plot}
+ggplot(tr, aes(FA1, FA2, colour = t)) + geom_point(size = 0.3) +
+  scale_colour_viridis_c() + theme_classic() + ggtitle("Pseudotime")
+ggplot(tr, aes(FA1, FA2, colour = lineage_state)) + geom_point(size = 0.3) +
+  theme_classic() + guides(colour = guide_legend(override.aes = list(size = 3)))
+ggplot(tr, aes(FA1, FA2, colour = milestones)) + geom_point(size = 0.3) +
+  theme_classic() + guides(colour = guide_legend(override.aes = list(size = 3)))
+
+ggplot(tr, aes(DC1, DC2, colour = t)) + geom_point(size = 0.3) +
+  scale_colour_viridis_c() + theme_classic() + ggtitle("Pseudotime")
+ggplot(tr, aes(DC1, DC2, colour = lineage_state)) + geom_point(size = 0.3) +
+  theme_classic() + guides(colour = guide_legend(override.aes = list(size = 3)))
+
+#sessionInfo()
+```
+
+# What to look for
+
+* **T1 and T2 end on different tips.** If they share a tip, stop and
+  revisit the notebook 01 controls.
+* **Branch points.** T1 should leave the uncommitted trunk around S2/S3
+  and T2 around S3/S4 (manuscript Fig. S2E-G). The median-pseudotime table
+  and the T1/T2 path compositions show this directly.
+* **S5 hub on the T2 path.** The T2 path should run uncommitted S3/S4 to
+  T2 progenitor to S5 hub to T2 melanocytes. Re-run with
+  `KEEP_GLIAL = TRUE` to see the glial branch (glial progenitor, mature
+  SC) split off.
+* **Shared start.** Both paths should begin in the D15 uncommitted NCCs,
+  with the T1 branch leaving earlier (S2/S3) than the T2 branch (S3/S4).

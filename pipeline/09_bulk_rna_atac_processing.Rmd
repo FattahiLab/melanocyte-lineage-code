@@ -1,0 +1,108 @@
+---
+title: "Pipeline 09 | CD44-sorted primary melanocyte bulk RNA-seq and ATAC-seq"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+Processing of the bulk RNA-seq and ATAC-seq from CD44-sorted primary human
+melanocytes.
+
+## ATAC peak annotation
+
+```{r peak annotation}
+library(data.table)
+library(DESeq2)
+library(ggplot2)
+library(ggrepel)
+library(limma)
+library(AnnotationHub)
+library(ensembldb)
+library(GenomicRanges)
+library(GenomeInfoDb)
+library(rtracklayer)
+library(dplyr)
+library(AnnotationDbi)
+
+## 1) Load your peaks (BED -> GRanges)
+peaks_bed <- '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/bulkATAC/merged_peaks.bed'
+peaks <- import(peaks_bed)  # columns: seqnames, start, end
+
+## 2) Get an EnsDb for human GRCh38
+ah <- AnnotationHub()
+query(ah, c("Homo sapiens","EnsDb","GRCh38"))
+# pick one (your AH75011 example is an EnsDb GRCh38; you can also do:
+# edb <- qry[[1]]  # or choose by metadata
+edb <- ah[["AH75011"]]  # if you know this one is GRCh38 EnsDb
+
+## 3) Make seqlevels (chrom names) match
+# Peaks likely use UCSC style ("chr1"); EnsDb typically uses Ensembl style ("1").
+# We’ll convert the EnsDb annotations to UCSC style to match peaks.
+genes_gr <- genes(edb, return.type = "GRanges")
+transcripts_gr <- transcripts(edb, return.type = "GRanges")
+
+# Convert gene & transcript seqlevels to UCSC ('chr') if your peaks are 'chr*'
+if (grepl("^chr", as.character(seqnames(peaks)[1]))) {
+  seqlevelsStyle(genes_gr) <- "UCSC"
+  seqlevelsStyle(transcripts_gr) <- "UCSC"
+} else {
+  # otherwise convert peaks to Ensembl style
+  seqlevelsStyle(peaks) <- "Ensembl"
+}
+
+## 4) Build promoter GRanges (e.g., TSS ± 2kb), and gene bodies
+# TSS per transcript is start on '+' and end on '-' strand; promoters() handles strand
+promoters_gr <- promoters(transcripts_gr, upstream = 2000, downstream = 200)
+
+# Optionally reduce to avoid multiple small overlaps per gene/transcript
+promoters_gr <- reduce(promoters_gr, ignore.strand = TRUE)
+genes_reduced <- reduce(genes_gr, ignore.strand = TRUE)
+
+## 5) Annotate peak class via overlaps
+ov_prom <- findOverlaps(peaks, promoters_gr, ignore.strand = TRUE)
+is_promoter <- logical(length(peaks)); is_promoter[queryHits(ov_prom)] <- TRUE
+
+ov_gene <- findOverlaps(peaks, genes_reduced, ignore.strand = TRUE)
+is_genic <- logical(length(peaks)); is_genic[queryHits(ov_gene)] <- TRUE
+
+region <- ifelse(is_promoter, "promoter",
+                 ifelse(is_genic, "genic", "intergenic"))
+
+## 6) Assign nearest gene by **TSS** and distance
+# get one TSS per gene (choose the closest transcript TSS per gene)
+tss_by_tx <- resize(transcripts_gr, width = 1, fix = "start")  # TSS as 1bp
+# use the nearest transcript TSS (later map to gene symbol)
+near <- distanceToNearest(peaks, tss_by_tx, ignore.strand = TRUE)
+
+nearest_tx_idx <- subjectHits(near)
+nearest_tx <- transcripts_gr[nearest_tx_idx]
+dist_to_tss <- mcols(near)$distance
+
+# Map transcript -> gene and gene symbol
+tx2gene <- AnnotationDbi::select(edb, keys = nearest_tx$tx_id, keytype = "TXID",
+                  columns = c("TXID","GENEID","SYMBOL"))
+# Merge back by TXID
+annot_df <- data.frame(
+  peak_id = seq_along(peaks),
+  seqnames = as.character(seqnames(peaks)),
+  start = start(peaks),
+  end = end(peaks),
+  region = region,
+  tx_id = nearest_tx$tx_id,
+  distanceToTSS = dist_to_tss,
+  stringsAsFactors = FALSE
+) %>%
+  left_join(tx2gene, by = c("tx_id" = "TXID")) %>%
+  # clean up and prefer SYMBOL if present
+  mutate(gene_id = GENEID,
+         gene_symbol = ifelse(is.na(SYMBOL) | SYMBOL=="", GENEID, SYMBOL)) %>%
+  dplyr::select(peak_id, seqnames, start, end, region, gene_id, gene_symbol, distanceToTSS)
+
+annot_df$start <- annot_df$start-1
+
+annot_df$chr_region <- paste(annot_df$seqnames, annot_df$start, annot_df$end, sep = "-")
+```
+

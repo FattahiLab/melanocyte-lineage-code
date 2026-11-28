@@ -1,0 +1,587 @@
+---
+title: "hPSC NCC-to-melanocyte reference: integration"
+author: "Ryan Samuel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+# Strategy in brief
+
+Sequencing run and timepoint are almost completely confounded, so the
+integration has to be told which populations are shared. Two decisions do
+that:
+
+* **Batch = sample, except that dir D30 (T1 melanocytes) and indir D59 (T2
+  melanocytes) share one batch level (`melanocyte_pair`).** The dir and
+  indir D15 samples were sequenced together but are separate libraries
+  with a ~2x depth difference, so each sample is its own batch. The two
+  melanocyte samples have no shared population, so no batch effect between
+  them can be estimated from the data. Giving them a shared level means
+  the model can't explain T1 vs T2 differences as batch, and those
+  differences have to stay in the latent space (the same assumption the
+  manuscript's T1/T2 DE makes). Section 10 tests how much that assumption
+  costs, using the D15 pair as an empirical measure of a library effect.
+* **scANVI with harmonized lineage labels.** Labels shared across samples
+  (progenitor equivalences established in the manuscript) anchor the
+  alignment; labels found in one sample are kept separable.
+
+**D6 is not included.** The two protocols are joined through the D15
+uncommitted NCCs, which both share; D6 wasn't used in the published
+analyses either.
+
+Comparison arms: unintegrated PCA, Harmony (manuscript settings), scVI
+without a batch key, and unsupervised scVI with the same batch definition.
+The unsupervised scVI v2 latent is also used downstream wherever labels
+must not influence the result (notebook 02a).
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 10, fig.height = 7)
+```
+
+# 0. Parameters
+
+```{r params}
+library(Seurat)
+library(Matrix)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(reticulate)
+
+DATA_DIR <- "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full"
+OUT_DIR  <- "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/integration_S5"
+dir.create(OUT_DIR, showWarnings = FALSE, recursive = TRUE)
+
+PY_PATH <- "/sadra/fattahilab/ryan/mtools/miniconda3/envs/mel_ref/bin/python"
+use_python(PY_PATH, required = TRUE)
+py_config()
+
+SEED        <- 1234
+N_HVG       <- 4000   # model genes = top HVGs (batch-aware) + forced markers + T1/T2 DEGs
+N_DEG_FORCE <- 150    # top T1-up and top T2-up DEGs forced into the gene set
+N_LATENT    <- 30
+KNN_K       <- 30     # neighbours used by the validation controls
+N_THREADS   <- 16     # CPU threads for training (shared server: leave some free)
+MAX_EPOCHS_SCVI   <- 400   # early stopping usually ends sooner
+MAX_EPOCHS_SCANVI <- 400
+PATIENCE          <- 20
+RETRAIN     <- FALSE  # FALSE: reuse saved models in OUT_DIR if present (safe to re-knit)
+```
+
+# 1. Sample design
+
+D15 onward (D6 excluded).
+
+```{r design}
+sample_info <- tibble::tribble(
+  ~sample,          ~seq_batch, ~protocol, ~day,
+  "dir_D15_all",    "seq2",     "dir",     15,
+  "indir_D15_all",  "seq2",     "indir",   15,
+  "indir_D22_all",  "seq3",     "indir",   22,
+  "dir_D30_all",    "seq4",     "dir",     30,
+  "indir_D30_all",  "seq4",     "indir",   30,
+  "indir_D41_all",  "seq5",     "indir",   41,
+  "indir_D59_all",  "seq6",     "indir",   59
+) %>%
+  mutate(batch_v2 = if_else(sample %in% c("dir_D30_all", "indir_D59_all"), "melanocyte_pair", sample))
+sample_info
+```
+
+# 2. Harmonized lineage labels
+
+`lineage_state` is what scANVI sees. The D41 S5 population is one cluster
+(`S5_hub`), as in the revised manuscript; mature Schwann cells are their own.
+
+```{r labels}
+label_map <- c(
+  # shared off-target lineages (anchors)
+  "CNS Precursor"       = "CNS_precursor",
+  "Non-Neural Ectoderm" = "non_neural_ectoderm",
+  "Mesenchymal"         = "mesenchymal",
+  "Placode"             = "placode",
+  # D15 (dir and indir: same populations)
+  "Primed S2 NCC1"      = "uncommitted_S2",
+  "S2 NCC1"             = "uncommitted_S2",
+  "Primed S2 NCC2"      = "T1_progenitor",
+  "S2 NCC2"             = "T1_progenitor",
+  # D22
+  "S3 NCC1"             = "uncommitted_S3",
+  "S3 NCC2"             = "T1_progenitor",   # = S2 NCC2
+  "S3 NCC3"             = "T2_progenitor",
+  # D30 indir
+  "S4 NCC1"             = "uncommitted_S4",
+  "S4 NCC2"             = "glial_progenitor",
+  "S4 NCC3"             = "T2_progenitor",   # = S3 NCC3
+  # D41: one S5 hub-like cluster + mature Schwann cells
+  "SCPs"                = "S5_hub",
+  "SCPDs"               = "S5_hub",
+  "Early SCs"           = "S5_hub",
+  "S5 NCC"              = "S5_hub",
+  "Mature SCs"          = "mature_SC",
+  # terminal melanocytes
+  "T1 Melanocyte"       = "T1_mel",
+  "T2 Melanocyte"       = "T2_mel"
+)
+
+coarse_map <- c(
+  uncommitted_S2 = "uncommitted NCC", uncommitted_S3 = "uncommitted NCC",
+  uncommitted_S4 = "uncommitted NCC",
+  T1_progenitor = "T1 progenitor", T2_progenitor = "T2 progenitor",
+  glial_progenitor = "glial progenitor", S5_hub = "S5 hub", mature_SC = "mature SC",
+  T1_mel = "T1 melanocyte", T2_mel = "T2 melanocyte",
+  mesenchymal = "off-target", placode = "off-target",
+  CNS_precursor = "off-target", non_neural_ectoderm = "off-target"
+)
+```
+
+# 3. Load objects and build one counts matrix
+
+Raw counts only. NCC subtype labels for D15, D22, D30 and D41 come from the
+subclustered `*_cr` objects (matched by barcode); NCCs that weren't in the
+subclustered object still carry their parent label and are dropped.
+
+```{r load}
+keep_meta <- c("nCount_RNA", "nFeature_RNA", "percent.ribo", "novelty.score",
+               "S.Score", "G2M.Score", "Phase", "Cell.Type", "Subtype")
+CR_SAMPLES <- c("dir_D15_all", "indir_D15_all", "indir_D22_all", "indir_D30_all", "indir_D41_all")
+NCC_PARENT <- c("Primed Early NCC", "S2 NCC", "S3 NCC", "S4 NCC")   # S5 NCC maps to S5_hub as a whole
+
+counts_list <- list(); meta_list <- list(); genes_ref <- NULL
+for (s in sample_info$sample) {
+  load(file.path(DATA_DIR, paste0(s, ".RData")))
+  x <- get(s)
+  if (s %in% CR_SAMPLES) {
+    cr_name <- sub("_all$", "_cr", s)
+    load(file.path(DATA_DIR, paste0(cr_name, ".RData")))
+    cr <- get(cr_name)
+    m <- match(colnames(x), colnames(cr))
+    x$Subtype <- as.character(x$Cell.Type)
+    x$Subtype[!is.na(m)] <- as.character(cr$Subtype[m[!is.na(m)]])
+    drop <- x$Subtype %in% NCC_PARENT
+    cat(sprintf("%s: %d subtype labels from %s (%d %s cells not in _all) | dropping %d unsubclustered NCCs\n",
+                s, sum(!is.na(m)), cr_name, sum(!colnames(cr) %in% colnames(x)), cr_name, sum(drop)))
+    if (any(drop)) x <- x[, !drop]
+    rm(list = cr_name); rm(cr)
+  }
+  cts <- GetAssayData(x, assay = "RNA", layer = "counts")
+  if (is.null(genes_ref)) genes_ref <- rownames(cts)
+  stopifnot(setequal(rownames(cts), genes_ref))
+  cts <- cts[genes_ref, ]
+  bc_new <- paste0(s, "_", sub("^.*_", "", colnames(x)))
+  stopifnot(!anyDuplicated(bc_new))
+  colnames(cts) <- bc_new
+
+  md <- x@meta.data
+  for (cc in setdiff(keep_meta, colnames(md))) md[[cc]] <- NA
+  md <- md[, keep_meta]
+  md$original_label <- ifelse(is.na(md$Subtype), as.character(md$Cell.Type), as.character(md$Subtype))
+  md$Phase <- as.character(md$Phase)
+  md$Cell.Type <- as.character(md$Cell.Type); md$Subtype <- as.character(md$Subtype)
+  md$sample <- s
+  rownames(md) <- bc_new
+  counts_list[[s]] <- cts; meta_list[[s]] <- md
+  rm(list = s); rm(x); gc(verbose = FALSE)
+}
+counts_mat <- do.call(cbind, counts_list)
+meta <- bind_rows(meta_list) %>% left_join(sample_info, by = "sample")
+rownames(meta) <- colnames(counts_mat)
+rm(counts_list); gc(verbose = FALSE)
+
+meta$lineage_state <- unname(label_map[meta$original_label])
+fallback <- is.na(meta$lineage_state)
+meta$lineage_state[fallback] <- unname(label_map[meta$Cell.Type[fallback]])
+unmapped <- meta %>% filter(is.na(lineage_state)) %>% count(sample, original_label, Cell.Type)
+if (nrow(unmapped) > 0) { print(unmapped); stop("Unmapped labels above: add them to label_map and re-run.") }
+meta$lineage_coarse <- unname(coarse_map[meta$lineage_state])
+dim(counts_mat)
+table(meta$lineage_state, meta$sample)
+```
+
+# 4. Anchor connectivity
+
+Which labels link which batches. `melanocyte_pair` has no shared label by
+design; D41 is anchored only by its mesenchymal cells. Without D6, CNS
+precursor and non-neural ectoderm only link the two D15 samples.
+
+```{r anchors}
+lab_batch <- table(meta$lineage_state, meta$batch_v2) > 0
+anchor_labels <- rownames(lab_batch)[rowSums(lab_batch) > 1]
+cat("Anchor labels (present in >1 batch):\n"); print(anchor_labels)
+table(meta$lineage_state, meta$batch_v2)[anchor_labels, ]
+crossprod(lab_batch[anchor_labels, , drop = FALSE] * 1)
+```
+
+# 5. T1 vs T2 melanocyte DE
+
+Seurat Wilcoxon DE between dir D30 and indir D59. The top DEGs in each
+direction are forced into the model gene set, and section 10 checks them
+against the D15 library-effect signature.
+
+```{r t1t2_de}
+mel_cells <- rownames(meta)[meta$lineage_state %in% c("T1_mel", "T2_mel")]
+mel <- CreateSeuratObject(counts_mat[, mel_cells], meta.data = meta[mel_cells, ])
+mel <- NormalizeData(mel, verbose = FALSE)
+Idents(mel) <- "lineage_state"
+de_t1t2 <- FindMarkers(mel, ident.1 = "T1_mel", ident.2 = "T2_mel",
+                       logfc.threshold = 0.25, min.pct = 0.1, verbose = FALSE)
+de_t1t2$gene <- rownames(de_t1t2)
+write.csv(de_t1t2, file.path(OUT_DIR, "DE_T1mel_vs_T2mel_seurat.csv"), row.names = FALSE)
+sig <- de_t1t2 %>% filter(p_val_adj < 0.05)
+cat("Significant DEGs: T1-up =", sum(sig$avg_log2FC > 0), " T2-up =", sum(sig$avg_log2FC < 0), "\n")
+
+deg_force <- c(
+  sig %>% filter(avg_log2FC > 0) %>% arrange(desc(avg_log2FC)) %>% head(N_DEG_FORCE) %>% pull(gene),
+  sig %>% filter(avg_log2FC < 0) %>% arrange(avg_log2FC) %>% head(N_DEG_FORCE) %>% pull(gene))
+marker_force <- c(
+  "PAX3", "WNT1", "MSX1", "ZIC1", "SOX9", "SOX10", "FOXD3", "TFAP2A", "TFAP2B", "NGFR", "SNAI2", "ETS1",
+  "MITF", "PMEL", "TYR", "TYRP1", "DCT", "MLANA", "KIT", "EDNRB", "CD44",
+  "SOX2", "TFAP2C", "FOXO4", "ETV3", "NGF", "SEMA4B", "SEMA4D", "ICAM1",
+  "SOX8", "ERBB3", "PLP1", "MPZ", "POU3F1", "S100B", "GAP43", "CDH19", "DHH", "EGR2",
+  "COL1A1", "COL3A1", "PDGFRA", "SIX1", "EYA2", "PAX6", "SOX1", "KRT8", "KRT18")
+force_genes <- intersect(unique(c(deg_force, marker_force)), rownames(counts_mat))
+length(force_genes)
+rm(mel); gc(verbose = FALSE)
+```
+
+# 6. AnnData and model genes
+
+```{r to_py}
+cell_ids   <- colnames(counts_mat)
+gene_names <- rownames(counts_mat)
+meta_py    <- meta %>% mutate(across(where(is.factor), as.character))
+```
+
+```{python build_adata}
+import os, numpy as np, pandas as pd, scipy.sparse as sp
+import scanpy as sc, anndata as ad, scvi, torch
+import matplotlib.pyplot as plt
+
+scvi.settings.seed = int(r.SEED)
+torch.set_num_threads(int(r.N_THREADS))
+OUT = r.OUT_DIR
+print("scvi-tools", scvi.__version__, "| CUDA:", torch.cuda.is_available(), "| threads:", torch.get_num_threads())
+
+X = sp.csr_matrix(r.counts_mat).T.tocsr().astype(np.float32)   # cells x genes
+obs = pd.DataFrame(r.meta_py); obs.index = list(r.cell_ids)
+for c in obs.columns[obs.dtypes == object]:
+    obs[c] = obs[c].fillna("NA").astype(str)
+for c in ["sample", "seq_batch", "batch_v2", "protocol", "lineage_state", "lineage_coarse", "Phase"]:
+    obs[c] = obs[c].astype("category")
+obs["day"] = obs["day"].astype(float)
+
+adata_full = ad.AnnData(X=X, obs=obs, var=pd.DataFrame(index=list(r.gene_names)))
+adata_full.layers["counts"] = adata_full.X.copy()
+sc.pp.filter_genes(adata_full, min_cells=10)
+sc.pp.normalize_total(adata_full, target_sum=1e4)
+sc.pp.log1p(adata_full)
+
+sc.pp.highly_variable_genes(adata_full, flavor="seurat_v3", n_top_genes=int(r.N_HVG),
+                            layer="counts", batch_key="batch_v2", subset=False)
+force = [g for g in r.force_genes if g in adata_full.var_names]
+adata_full.var["forced"] = adata_full.var_names.isin(force)
+adata_full.var["model_gene"] = adata_full.var["highly_variable"] | adata_full.var["forced"]
+print(f"HVGs: {adata_full.var.highly_variable.sum()} | forced: {len(force)} | model genes: {adata_full.var.model_gene.sum()}")
+adata = adata_full[:, adata_full.var["model_gene"]].copy()
+adata
+```
+
+# 7. Comparison arms: PCA and Harmony
+
+```{python pca_harmony}
+import harmonypy
+tmp = adata.copy()
+sc.pp.scale(tmp, max_value=10)
+sc.tl.pca(tmp, n_comps=50, random_state=int(r.SEED))
+adata.obsm["X_pca"] = tmp.obsm["X_pca"]; del tmp
+adata.obsm["X_pca30"] = adata.obsm["X_pca"][:, :30]
+
+ho = harmonypy.run_harmony(adata.obsm["X_pca30"], adata.obs, "batch_v2",
+                           theta=0.5, sigma=0.1, lamb=1, random_state=int(r.SEED))
+Z = np.asarray(ho.Z_corr)
+adata.obsm["X_harmony_v2"] = Z.T if Z.shape[0] != adata.n_obs else Z
+```
+
+# 8. scVI and scANVI
+
+Three models, all with the architecture scArches needs for later query
+mapping:
+
+* **scVI, no batch key** (`X_scVI_nobatch`): the data with batch ignored.
+* **scVI, batch = `batch_v2`** (`X_scVI_v2`): unsupervised, label-free.
+  Used in 02a for kNN mapping, moscot and within-timepoint graphs.
+* **scANVI** from that scVI with `lineage_state` (`X_scANVI_v2`): the reference.
+
+Cell cycle is not regressed: T1 and T2 melanocytes differ in proliferation.
+Saved models are reused unless `RETRAIN = TRUE`.
+
+```{python train_models}
+arch = dict(n_layers=2, n_latent=int(r.N_LATENT), gene_likelihood="nb", encode_covariates=True,
+            deeply_inject_covariates=False, use_layer_norm="both", use_batch_norm="none", dropout_rate=0.2)
+train_kw = dict(early_stopping=True, early_stopping_patience=int(r.PATIENCE), accelerator="auto")
+RETRAIN = bool(r.RETRAIN)
+def have(name): return os.path.exists(f"{OUT}/{name}/model.pt") and not RETRAIN
+
+# (a) scVI without batch (own copy so its setup doesn't clash with the batch-aware models)
+a_nb = adata.copy()
+scvi.model.SCVI.setup_anndata(a_nb, layer="counts")
+if have("model_scVI_nobatch"):
+    m_nb = scvi.model.SCVI.load(f"{OUT}/model_scVI_nobatch", adata=a_nb)
+else:
+    m_nb = scvi.model.SCVI(a_nb, **arch)
+    m_nb.train(max_epochs=int(r.MAX_EPOCHS_SCVI), **train_kw)
+    m_nb.save(f"{OUT}/model_scVI_nobatch", overwrite=True, save_anndata=False)
+adata.obsm["X_scVI_nobatch"] = m_nb.get_latent_representation()
+
+# (b) scVI with sample-level batch (shared melanocyte level)
+scvi.model.SCVI.setup_anndata(adata, layer="counts", batch_key="batch_v2", labels_key="lineage_state")
+if have("model_scVI_v2"):
+    m_scvi2 = scvi.model.SCVI.load(f"{OUT}/model_scVI_v2", adata=adata)
+else:
+    m_scvi2 = scvi.model.SCVI(adata, **arch)
+    m_scvi2.train(max_epochs=int(r.MAX_EPOCHS_SCVI), **train_kw)
+    m_scvi2.save(f"{OUT}/model_scVI_v2", overwrite=True, save_anndata=False)
+adata.obsm["X_scVI_v2"] = m_scvi2.get_latent_representation()
+
+# (c) scANVI from (b)
+if have("model_scANVI_v2"):
+    m_scanvi2 = scvi.model.SCANVI.load(f"{OUT}/model_scANVI_v2", adata=adata)
+else:
+    m_scanvi2 = scvi.model.SCANVI.from_scvi_model(m_scvi2, unlabeled_category="Unknown")
+    m_scanvi2.train(max_epochs=int(r.MAX_EPOCHS_SCANVI), n_samples_per_label=200, **train_kw)
+    m_scanvi2.save(f"{OUT}/model_scANVI_v2", overwrite=True, save_anndata=False)
+adata.obsm["X_scANVI_v2"] = m_scanvi2.get_latent_representation()
+```
+
+Training curves (only for models trained in this session; a loaded model
+keeps no history). Validation should flatten and early stopping should end
+each run; validation sitting below training is normal (dropout).
+
+```{python loss_curves, fig.width=14, fig.height=3.5}
+models = [(nm, m) for nm, m in [("scVI no batch", m_nb), ("scVI v2", m_scvi2), ("scANVI v2", m_scanvi2)]
+          if len(m.history.get("elbo_train", [])) > 0]
+if models:
+    fig, axs = plt.subplots(1, len(models), figsize=(4.7 * len(models), 3.5))
+    for ax, (nm, m) in zip(np.atleast_1d(axs), models):
+        ax.plot(m.history["elbo_train"], label="train")
+        if "elbo_validation" in m.history: ax.plot(m.history["elbo_validation"], label="validation")
+        ax.set_title(nm); ax.set_xlabel("epoch"); ax.legend()
+    plt.tight_layout(); plt.show()
+else:
+    print("All models loaded from disk; no training history in this session.")
+
+# How well scANVI recovers its own labels (rows = true label, mostly diagonal expected)
+pred = m_scanvi2.predict()
+print(pd.crosstab(adata.obs["lineage_state"], pred, normalize="index").round(2).to_string())
+```
+
+# 9. Library-effect signature (D15 pair) and T1/T2 DE
+
+The two D15 samples share populations but are separate libraries. Genes
+that shift the same way between them in two off-target populations define
+a technical signature. If the T1/T2 DEGs overlap it strongly, part of the
+T1/T2 difference could be library effect; the overlapping genes are saved
+and excluded from signatures in 02a.
+
+```{python tech_signature}
+sigs = []
+for lab in ["non_neural_ectoderm", "mesenchymal"]:
+    sub = adata_full[adata_full.obs["sample"].isin(["dir_D15_all", "indir_D15_all"])
+                     & (adata_full.obs.lineage_state == lab)].copy()
+    sc.tl.rank_genes_groups(sub, groupby="sample", groups=["dir_D15_all"],
+                            reference="indir_D15_all", method="wilcoxon")
+    d = sc.get.rank_genes_groups_df(sub, group="dir_D15_all").set_index("names")
+    sigs.append(d.loc[d.pvals_adj < 0.05, "logfoldchanges"].rename(lab))
+tech = pd.concat(sigs, axis=1, join="inner")
+tech = tech[(np.sign(tech.iloc[:, 0]) == np.sign(tech.iloc[:, 1])) & (tech.abs().min(axis=1) > 0.5)]
+tech["lfc"] = tech.mean(axis=1)
+print("technical genes:", len(tech))
+
+de = pd.read_csv(f"{OUT}/DE_T1mel_vs_T2mel_seurat.csv")
+de = de[de.p_val_adj < 0.05].set_index("gene")
+top = de.reindex(de.avg_log2FC.abs().sort_values(ascending=False).index)
+for n in [100, 500, len(de)]:
+    print(f"top {n} T1/T2 DEGs: {np.isin(top.index[:n], tech.index).mean():.1%} in technical signature")
+ov = de.index.intersection(tech.index)
+print(f"overlap {len(ov)} genes | same direction as shallower library: "
+      f"{(np.sign(de.loc[ov, 'avg_log2FC']) == np.sign(tech.loc[ov, 'lfc'])).mean():.1%} | "
+      f"spearman: {de.loc[ov, 'avg_log2FC'].corr(tech.loc[ov, 'lfc'], method='spearman'):.2f}")
+mk = ["SOX2", "SOX9", "TFAP2C", "FOXO4", "ETV3", "NGF", "SEMA4B", "SEMA4D", "ICAM1", "CD44"]
+print("manuscript markers in technical set:", [g for g in mk if g in tech.index])
+pd.Series(sorted(ov)).to_csv(f"{OUT}/T1T2_DEGs_overlapping_D15_technical_signature.csv",
+                             index=False, header=["gene"])
+```
+
+# 10. Validation controls
+
+Observed/expected neighbour mixing within a restricted pool (1 = mixed,
+0 = separate), computed in each embedding.
+
+| Control | Cells | Want |
+|---|---|---|
+| C1 D15 pair | dir vs indir D15 NCCs | high in integrated embeddings (≥ off-target levels, ~0.35-0.5) |
+| C2 D30 pair | T1 mel vs indir D30 NCCs | near 0 |
+| C3 T1 vs T2 mel | dir D30 vs indir D59 | mixing near 0; separability high |
+| C4 Mesenchymal | across samples | higher than unintegrated |
+| C5 Shared progenitors | T1 prog D15/D22; T2 prog D22/D30 | higher than unintegrated |
+| C6 Uncommitted ageing | S2 vs S4 | stays partly separate |
+
+```{python validation}
+from sklearn.neighbors import NearestNeighbors
+from sklearn.metrics import silhouette_score
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import cross_val_score
+
+K = int(r.KNN_K)
+obs = adata.obs
+embeds = ["X_pca30", "X_harmony_v2", "X_scVI_nobatch", "X_scVI_v2", "X_scANVI_v2"]
+
+def mixing(E, mask, groups):
+    idx = np.where(mask)[0]
+    g = np.asarray(groups)[idx]
+    if len(np.unique(g)) < 2: return np.nan
+    k = min(K, len(idx) - 1)
+    nbr = NearestNeighbors(n_neighbors=k + 1).fit(E[idx]).kneighbors(E[idx], return_distance=False)[:, 1:]
+    scores = []
+    for lev in np.unique(g):
+        is_lev = g == lev
+        scores.append((g[nbr[is_lev]] != lev).mean() / ((~is_lev).sum() / (len(g) - 1)))
+    return float(np.mean(scores))
+
+def separability(E, mask, labels):
+    idx = np.where(mask)[0]; y = np.asarray(labels)[idx]
+    sil = silhouette_score(E[idx], y, sample_size=min(5000, len(idx)), random_state=0)
+    acc = cross_val_score(LogisticRegression(max_iter=2000), E[idx], y, cv=5).mean()
+    return float(sil), float(acc)
+
+ls, smp = obs.lineage_state.astype(str), obs["sample"].astype(str)
+masks = dict(
+    d15=smp.isin(["dir_D15_all", "indir_D15_all"]) & ls.isin(["uncommitted_S2", "T1_progenitor"]),
+    d30=(ls == "T1_mel") | (smp == "indir_D30_all"),
+    mel=ls.isin(["T1_mel", "T2_mel"]), mes=ls == "mesenchymal",
+    t1p=ls == "T1_progenitor", t2p=ls == "T2_progenitor",
+    age=ls.isin(["uncommitted_S2", "uncommitted_S4"]))
+rows = []
+for e in embeds:
+    E = adata.obsm[e]; sil, acc = separability(E, masks["mel"], ls)
+    rows.append(dict(embedding=e,
+        C1_D15_pair_mixing=mixing(E, masks["d15"], smp), C2_D30_pair_mixing=mixing(E, masks["d30"], smp),
+        C3_T1T2_mixing=mixing(E, masks["mel"], ls), C3_T1T2_silhouette=sil, C3_T1T2_logreg_acc=acc,
+        C4_mesenchymal_mixing=mixing(E, masks["mes"], smp),
+        C5_T1prog_mixing=mixing(E, masks["t1p"], smp), C5_T2prog_mixing=mixing(E, masks["t2p"], smp),
+        C6_uncommitted_S2vsS4_mixing=mixing(E, masks["age"], ls)))
+val = pd.DataFrame(rows).set_index("embedding").round(3)
+val.to_csv(f"{OUT}/validation_controls.csv")
+print(val.T.to_string())
+```
+
+# 11. Are the T1/T2 differences in the latent space?
+
+T1 and T2 cells decoded under the batch that contains both of them
+(`melanocyte_pair`). The fold-change spread should be close to the
+uncorrected one (~1.8 in the earlier run); a spread near 0.4 would mean the
+batch term absorbed the differences. Spearman is against the Seurat DEGs
+with the library-effect genes removed.
+
+```{python de_preservation}
+de_ref = pd.read_csv(f"{OUT}/DE_T1mel_vs_T2mel_seurat.csv")
+de_ref = de_ref[(de_ref.p_val_adj < 0.05) & de_ref.gene.isin(adata.var_names)].set_index("gene")
+de_ref = de_ref.loc[~de_ref.index.isin(ov)]
+idx = np.where(adata.obs.lineage_state.isin(["T1_mel", "T2_mel"]).values)[0]
+is_t1 = adata.obs.lineage_state.values[idx] == "T1_mel"
+rows = []
+for nm, m in [("scVI_v2", m_scvi2), ("scANVI_v2", m_scanvi2)]:
+    ex = m.get_normalized_expression(indices=idx, transform_batch="melanocyte_pair", n_samples=25, return_mean=True)
+    lfc = np.log2(ex[is_t1].mean(0) + 1e-6) - np.log2(ex[~is_t1].mean(0) + 1e-6)
+    common = de_ref.index.intersection(lfc.index)
+    rows.append(dict(model=nm, sd_lfc=round(lfc.std(), 2), n_abs_lfc_gt_1=int((lfc.abs() > 1).sum()),
+                     spearman_vs_seurat=round(lfc[common].corr(de_ref.loc[common, "avg_log2FC"], method="spearman"), 3)))
+decode_summary = pd.DataFrame(rows)
+decode_summary.to_csv(f"{OUT}/T1T2_decode_same_batch.csv", index=False)
+print(decode_summary.to_string(index=False))
+```
+
+# 12. UMAPs
+
+```{python umaps}
+umap_df = obs[["sample", "batch_v2", "protocol", "day", "lineage_state", "lineage_coarse"]].copy()
+for e in embeds:
+    tmp = ad.AnnData(obs=obs[[]].copy()); tmp.obsm[e] = adata.obsm[e]
+    sc.pp.neighbors(tmp, use_rep=e, n_neighbors=30, random_state=0)
+    sc.tl.umap(tmp, random_state=0)
+    adata.obsm[e.replace("X_", "X_umap_")] = tmp.obsm["X_umap"]
+    umap_df[e + "_1"], umap_df[e + "_2"] = tmp.obsm["X_umap"][:, 0], tmp.obsm["X_umap"][:, 1]
+umap_df = umap_df.reset_index(names="cell")
+```
+
+```{r plot_umaps, fig.width=22, fig.height=6}
+ud <- py$umap_df
+emb_names <- unlist(py$embeds)
+long <- bind_rows(lapply(emb_names, function(e) {
+  data.frame(cell = ud$cell, method = e, UMAP1 = ud[[paste0(e, "_1")]], UMAP2 = ud[[paste0(e, "_2")]],
+             sample = ud$sample, lineage_coarse = ud$lineage_coarse, lineage_state = ud$lineage_state)
+}))
+long$method <- factor(long$method, levels = emb_names)
+ggplot(long, aes(UMAP1, UMAP2, colour = sample)) +
+  geom_point(size = 0.2, alpha = 0.5) + facet_wrap(~method, nrow = 1, scales = "free") +
+  guides(colour = guide_legend(override.aes = list(size = 3, alpha = 1))) + theme_classic()
+ggplot(long, aes(UMAP1, UMAP2, colour = lineage_coarse)) +
+  geom_point(size = 0.2, alpha = 0.5) + facet_wrap(~method, nrow = 1, scales = "free") +
+  guides(colour = guide_legend(override.aes = list(size = 3, alpha = 1))) + theme_classic()
+```
+
+```{r per_sample, fig.width=16, fig.height=8}
+s_long <- long %>% filter(method == "X_scANVI_v2")
+ggplot(s_long, aes(UMAP1, UMAP2)) +
+  geom_point(data = s_long %>% select(-sample), colour = "grey85", size = 0.1) +
+  geom_point(aes(colour = lineage_state), size = 0.2) +
+  facet_wrap(~sample, nrow = 2) + theme_classic() +
+  guides(colour = guide_legend(override.aes = list(size = 3)))
+```
+
+# 13. Save
+
+```{python save}
+for k in adata.obsm.keys():
+    adata_full.obsm[k] = adata.obsm[k]
+adata_full.uns["model_genes"] = list(adata.var_names)
+adata_full.write_h5ad(f"{OUT}/hPSC_melanocyte_reference_all.h5ad", compression="gzip")
+adata.write_h5ad(f"{OUT}/hPSC_melanocyte_reference_modelgenes.h5ad", compression="gzip")
+emb_export = {k: np.asarray(v) for k, v in adata.obsm.items()}
+obs_names  = list(adata.obs_names)
+```
+
+```{r save_seurat}
+ref <- CreateSeuratObject(counts_mat, meta.data = meta)
+ref <- NormalizeData(ref, verbose = FALSE)
+for (e in c("X_scANVI_v2", "X_scVI_v2", "X_harmony_v2")) {
+  nm  <- sub("X_", "", e)
+  key <- paste0(gsub("_", "", nm), "_")
+  emb <- py$emb_export[[e]]; rownames(emb) <- unlist(py$obs_names)
+  colnames(emb) <- paste0(key, seq_len(ncol(emb)))
+  ref[[nm]] <- CreateDimReducObject(emb[colnames(ref), ], key = key, assay = "RNA")
+  um <- py$emb_export[[sub("X_", "X_umap_", e)]]; rownames(um) <- rownames(emb)
+  ukey <- paste0("umap", gsub("_", "", nm), "_")
+  colnames(um) <- paste0(ukey, 1:2)
+  ref[[paste0("umap_", nm)]] <- CreateDimReducObject(um[colnames(ref), ], key = ukey, assay = "RNA")
+}
+saveRDS(ref, file.path(OUT_DIR, "hPSC_melanocyte_reference_seurat.rds"))
+sessionInfo()
+```
+
+# How to read the results
+
+* **Section 8**: early stopping ends each run; the label-recovery table is
+  mostly diagonal (mixing between neighbouring continuous states is fine,
+  T1_mel vs T2_mel should be clean).
+* **Section 9**: low overlap between the T1/T2 DEGs and the library-effect
+  signature (last run: 0% of the top 100, 3.4% of the top 500) means the
+  shared melanocyte batch costs little.
+* **Section 10**: scANVI v2 should show C1 well above 0, C2/C3 near 0, and
+  C4/C5 above unintegrated.
+* **Section 11**: an LFC spread near the uncorrected value and a high
+  Spearman.
