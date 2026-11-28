@@ -1,0 +1,951 @@
+---
+title: "Figure 5 and Figure S9 | T1/T2 signatures in primary human melanocytes and melanoma"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+> Requires objects built by the `pipeline/` notebooks. Run those first in the same
+> session, or load their saved outputs, before running the chunks below.
+
+## Figure 5C | GSEA of CD44low vs CD44high differentially accessible peaks
+
+```{r Figure 5C}
+source("/sadra/fattahilab/ryan/singscore_standalone.R")
+humanGO.bp <- getGO(org = "human", ont = "bp")
+humanGO.bp$geneset$bp <- plyr::mapvalues(x = humanGO.bp$geneset$bp, from = humanGO.bp$geneset_name$id, to = humanGO.bp$geneset_name$name)
+humanGO.bp <- split(x = humanGO.bp$geneset$gene, f = humanGO.bp$geneset$bp)
+
+myelin.paths <- names(humanGO.bp)[grep("myelin", names(humanGO.bp))][c(4,5,6,7,9,10,13,14,19,20,21,22,30)]
+ncc.paths <- names(humanGO.bp)[grep("neural crest", names(humanGO.bp), ignore.case = T)][c(6:10,13,16,17,18)]
+
+schwann_paths <- humanGO.bp[c(myelin.paths, ncc.paths)]
+
+cd44_res <- as.data.frame(results(dds, contrast = c("group", "CD44h", "CD44l")))
+cd44_res <- cd44_res[complete.cases(cd44_res),]
+
+cd44h_peaks <- cd44_res[which(cd44_res$pvalue < 0.05 & cd44_res$log2FoldChange > 0),]
+cd44l_peaks <- cd44_res[which(cd44_res$pvalue < 0.05 & cd44_res$log2FoldChange < 0),]
+cd44h_peaks$chr_region <- rownames(cd44h_peaks)
+cd44l_peaks$chr_region <- rownames(cd44l_peaks)
+
+cd44h_peaks <- merge(cd44h_peaks, annot_df, by = "chr_region", all.x = T)
+cd44l_peaks <- merge(cd44l_peaks, annot_df, by = "chr_region", all.x = T)
+
+
+cd44h_stats <- cd44h_peaks$pvalue
+names(cd44h_stats) <- cd44h_peaks$gene_symbol
+cd44h_stats <- cd44h_stats[order(cd44h_stats, decreasing = F)]
+cd44h_stats <- cd44h_stats[-which(duplicated(names(cd44h_stats)))]
+
+cd44l_stats <- cd44l_peaks$pvalue
+names(cd44l_stats) <- cd44l_peaks$gene_symbol
+cd44l_stats <- cd44l_stats[order(cd44l_stats, decreasing = F)]
+cd44l_stats <- cd44l_stats[-which(duplicated(names(cd44l_stats)))]
+
+cd44h_stats <- -log(cd44h_stats)
+cd44l_stats <- -log(cd44l_stats)
+cd44l_stats <- cd44l_stats*-1
+cd44_stats <- c(cd44h_stats, cd44l_stats)
+cd44_stats <- cd44_stats[order(cd44_stats, decreasing = T)]
+cd44_stats <- cd44_stats[-which(duplicated(names(cd44_stats)))]
+
+cd44_gsea <- fgsea(pathways = schwann_paths,
+                   stats = cd44_stats,
+                   minSize = 3,
+                   scoreType = "std")
+
+cd44_gsea$category <- "Myelination"
+cd44_gsea$category[grep("crest", cd44_gsea$pathway)] <- "NCC"
+
+cd44_gsea$pathway <- factor(cd44_gsea$pathway, levels = cd44_gsea$pathway[order(cd44_gsea$NES, decreasing = F)])
+ggplot(cd44_gsea, aes(x = NES, y = pathway, size = -log(pval), color = category))+geom_point()+scale_color_manual(values = c("#DF6974FF", "#33B08DFF"))+theme_linedraw()
+ggsave(filename = '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Melanocyte_ATAC_GSEA__Dotplot.pdf', height = 2.5, width = 5, dpi = 600)
+```
+
+## Figure 5D | Sciatic nerve ATAC singscore
+
+```{r Figure 5D}
+library(singscore)
+counts <- as.matrix(dt[, -c(1:9, 18:23)])
+colnames(counts) <- c("Sciatic_1_F16", "Sciatic_2_F16", "Sciatic_1_F41", "Sciatic_2_F41", "Sciatic_1_F47", "Sciatic_2_F47", "Sciatic_1_M26", "Sciatic_2_M26")
+rownames(counts) <- paste(peaks$V1, peaks$V2, peaks$V3, sep = "-")
+counts <- counts[-which(rowSums(counts) == 0),]
+
+cd44h_peaks_pval <- cd44h_peaks$chr_region[order(cd44h_peaks$pvalue, decreasing = F)]
+cd44l_peaks_pval <- cd44l_peaks$chr_region[order(cd44l_peaks$pvalue, decreasing = F)]
+
+num_peaks <- 1000
+mel_DE_list <- list("CD44h_pval" = cd44h_peaks_pval[1:num_peaks],
+                    "CD44l_pval" = cd44l_peaks_pval[1:num_peaks])
+
+rankData <- rankGenes(counts)
+path_scores_df <- as.data.frame(matrix(NA, nrow = 0, ncol = 5, dimnames = list(NULL,c("TotalScore", "TotalDispersion", "Sample", "Condition", "Pathway"))))
+
+for(i in 1:length(mel_DE_list)){
+  gene_set <- unique(as.character(na.omit(mel_DE_list[[i]])))
+  score_df <- simpleScore(rankData, upSet = gene_set)
+  score_df$Sample <- colnames(rankData)
+  score_df$Condition <- c(rep("Priamry_Sciatic", 8))
+  score_df$Condition <- factor(score_df$Condition, levels = c("Priamry_Sciatic"))
+  score_df$Pathway <- names(mel_DE_list)[i]
+  path_scores_df <- rbind(path_scores_df, score_df)
+}
+
+for(i in 1:length(mel_DE_list)){
+  plot <- ggboxplot(path_scores_df[which(path_scores_df$Pathway == names(mel_DE_list)[i]),], x = "Condition", y = "TotalScore", color = "Condition",add = "jitter")+ggtitle(names(mel_DE_list)[i])+theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1), legend.position = "none")
+  plot(plot)
+}
+
+path_scores_df$TotalScore_scale <- scale(path_scores_df$TotalScore)
+path_scores_df$Pathway <- factor(path_scores_df$Pathway, levels = c("CD44l_pval", "CD44h_pval"))
+ggplot(path_scores_df)+geom_boxplot(aes(x=Pathway, y=TotalScore_scale, fill = Pathway))+theme_classic()+scale_fill_manual(values = c("#7DB0DDFF", "#E093C3FF"))+labs(x = "CD44 Sorted DA Peak Set", y = "Peak Set Enrichment Score")+theme(axis.text = element_text(colour = "black"))
+ggsave(filename = '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Sciatic_scored_for_CD44_DA.pdf', height = 2.5, width = 3, dpi = 600)
+
+
+path_scores_df$Donor <- sub("^Sciatic_[0-9]+_", "", path_scores_df$Sample)
+table(path_scores_df$Donor, path_scores_df$Pathway)   # should be 2 per cell
+
+donor_df <- path_scores_df %>%
+  group_by(Donor, Pathway) %>%
+  summarise(score = mean(TotalScore_scale), .groups = "drop")
+
+wide <- tidyr::pivot_wider(donor_df, names_from = Pathway, values_from = score)
+tt <- t.test(wide$CD44h_pval, wide$CD44l_pval, paired = TRUE)
+tt
+
+ggplot(donor_df, aes(x = Pathway, y = score)) +
+  geom_boxplot(aes(fill = Pathway), outlier.shape = NA, width = 0.6) +
+  geom_line(aes(group = Donor), colour = "grey40") +
+  geom_point(size = 2.5) +
+  annotate("text", x = 1.5, y = max(donor_df$score) + 0.3,
+           label = paste0("paired t-test\np = ", signif(tt$p.value, 2))) +
+  scale_x_discrete(limits = c("CD44l_pval", "CD44h_pval"), labels = c("Low", "High")) +
+  scale_fill_manual(values = c(CD44l_pval = "#7DB0DDFF", CD44h_pval = "#E093C3FF")) +
+  theme_classic() + theme(legend.position = "none", axis.text = element_text(colour = "black")) +
+  labs(x = "DA Peak Set", y = "Scaled Peak Set Enrichment Score")
+ggsave(filename = '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/Sciatic_scored_for_CD44_DA_with_stats.pdf', height = 3, width = 2, dpi = 600)
+```
+
+## Figures 5E and S9C | Bulk RNA-seq PCA and T1/T2 singscore
+
+```{r Figures 5E and S9C}
+library(biomaRt)
+test <- read.table('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/BulkRNASeq/STAR_outs/Adult1_CD44h/ReadsPerGene.out.tab')
+
+star_dirs <- list.dirs("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/BulkRNASeq/STAR_outs/", recursive = FALSE)
+
+# Choose column to use (2 = Unstranded, 3 = forward, 4 = reverse)
+column_to_use <- 2
+
+# Initialize empty list
+count_list <- list()
+
+for (dir in star_dirs) {
+  sample_name <- basename(dir)
+  file_path <- file.path(dir, "ReadsPerGene.out.tab")
+  
+  # Read file and extract gene + desired count column
+  df <- read.table(file_path, header = FALSE, stringsAsFactors = FALSE)
+  df <- df[!grepl("^N_", df$V1), ]  # Remove STAR summary rows (N_unmapped, etc.)
+  counts <- df[, c(1, column_to_use)]
+  colnames(counts) <- c("Gene", sample_name)
+  
+  count_list[[sample_name]] <- counts
+}
+
+# Merge all counts by gene
+count_matrix <- Reduce(function(x, y) merge(x, y, by = "Gene"), count_list)
+
+# Set rownames and remove gene column
+rownames(count_matrix) <- count_matrix$Gene
+count_matrix <- count_matrix[, -1]
+
+# Convert to integer matrix
+count_matrix <- as.data.frame(lapply(count_matrix, as.integer), row.names = rownames(count_matrix))
+
+
+ensembl <- useEnsembl(biomart = "ensembl",
+                      dataset = "hsapiens_gene_ensembl")
+meta_genes_expr <- getBM(attributes = c("ensembl_gene_id",
+                                   "ensembl_gene_id_version",
+                                   "hgnc_symbol",
+                                   "description",
+                                   "chromosome_name",
+                                   "start_position",
+                                   "end_position",
+                                   "strand"),
+                    filters = "ensembl_gene_id_version",
+                    values = rownames(count_matrix),
+                    mart = ensembl) %>%
+  right_join(data.frame(ensembl_gene_id_version = rownames(count_matrix)),
+             by = "ensembl_gene_id_version") %>%
+  distinct(ensembl_gene_id_version, .keep_all = TRUE)
+
+count_matrix <- count_matrix[meta_genes_expr$ensembl_gene_id_version,]
+count_matrix$Gene <- meta_genes_expr$hgnc_symbol
+write.csv(count_matrix, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/BulkRNASeq/full_counts_ensemlb_id_vers.csv")
+
+for(i in 1:nrow(count_matrix)){
+  gene <- count_matrix$Gene[i]
+  gene.rows <- which(count_matrix$Gene == gene)
+  if(length(gene.rows) > 1){
+    count_matrix[gene.rows[1],c(1:14)] <- colMeans(count_matrix[gene.rows,c(1:14)])
+    count_matrix <- count_matrix[-gene.rows[2:length(gene.rows)],]
+  }
+}
+
+count_matrix <- count_matrix[-which(is.na(count_matrix$Gene)),]
+rownames(count_matrix) <- count_matrix$Gene
+count_matrix$Gene <- NULL
+count_matrix <- round(count_matrix)
+write.csv(count_matrix, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/BulkRNASeq/count_mat_hgnc.csv")
+
+count_matrix <- read.csv("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/BulkRNASeq/count_mat_hgnc.csv", row.names = 1)
+count_matrix <- count_matrix[,c(1:6)]
+meta.data <- data.frame(SampleID = colnames(count_matrix),
+                        CD44 = c("High", "Low", "High", "Low", "High", "Low"),
+                        Patient = c(rep("Adult1", 2), rep("Adult2", 2), rep("Neo", 2)))
+meta.data$CD44 <- factor(meta.data$CD44, levels = c("Low", "High"))  # set "Low" as reference
+meta.data$Patient <- factor(meta.data$Patient)
+
+dds <- DESeqDataSetFromMatrix(countData = count_matrix,
+                              colData = meta.data,
+                              design = ~ CD44+Patient)
+
+dds <- DESeq(dds)
+
+
+dds <- DESeqDataSetFromMatrix(
+  countData = count_matrix,
+  colData   = meta.data,
+  design    = ~ 1          # blind to experimental design for VST
+)
+
+dds <- estimateSizeFactors(dds)
+
+# VST transform
+vsd <- vst(dds, blind = TRUE)  # keep design information
+vsd_mat <- assay(vsd)
+
+# Remove patient batch effect
+vsd_batch_corrected <- removeBatchEffect(vsd_mat, batch = vsd$Patient)
+
+count_matrix[which(rownames(count_matrix) %in% c("CD44", "CD59", "CD99", "LAMP1", "BSG", "CXCR4", "ATP1B3", "GD2")),]
+
+DefaultAssay(mature.melanocytes) <- "RNA"
+Idents(mature.melanocytes) <- "Cell.Type"
+mel_DE_RNA <- FindAllMarkers(mature.melanocytes, only.pos = T, min.pct = .25, logfc.threshold = .2)
+
+num_genes <- 100
+mel_DE_list <- list("T1_RNA" = mel_DE_RNA$gene[which(mel_DE_RNA$cluster == "T1 Melanocyte")][1:num_genes],
+                    "T2_RNA" = mel_DE_RNA$gene[which(mel_DE_RNA$cluster == "T2 Melanocyte")][1:num_genes])
+
+rankData <- rankGenes(vsd_batch_corrected)
+path_scores_df <- as.data.frame(matrix(NA, nrow = 0, ncol = 5, dimnames = list(NULL,c("TotalScore", "TotalDispersion", "Sample", "Condition", "Pathway"))))
+
+for(i in 1:length(mel_DE_list)){
+  gene_set <- unique(as.character(na.omit(mel_DE_list[[i]])))
+  score_df <- simpleScore(rankData, upSet = gene_set)
+  score_df$Sample <- colnames(rankData)
+  score_df$Condition <- c("Primary_CD44_High", "Primary_CD44_Low", "Primary_CD44_High", "Primary_CD44_Low", "Primary_CD44_High", "Primary_CD44_Low")
+  score_df$Condition <- factor(score_df$Condition, levels = c("Primary_CD44_High", "Primary_CD44_Low"))
+  score_df$Pathway <- names(mel_DE_list)[i]
+  path_scores_df <- rbind(path_scores_df, score_df)
+}
+
+path_scores_df_sub <- path_scores_df[!grepl("^T", path_scores_df$Sample),]
+path_scores__mat <- reshape2::dcast(path_scores_df_sub, Sample~Pathway, value.var = "TotalScore")
+path_scores__mat$CD44 <- c("High", "Low", "High", "Low", "High", "Low")
+path_scores__mat$Sample <- c("Adult1", "Adult1", "Adult2", "Adult2", "Neo", "Neo")
+
+ggplot(path_scores__mat)+geom_boxplot(aes(x=CD44, y=T1_RNA, colour = CD44))+theme_classic()+ggtitle("T1 Score")
+ggplot(path_scores__mat)+geom_boxplot(aes(x=CD44, y=T2_RNA, colour = CD44))+theme_classic()+ggtitle("T2 Score")
+
+path_scores_df$Condition <- as.character(path_scores_df$Condition)
+path_scores_df$Condition[grep("High", path_scores_df$Condition)] <- "High"
+path_scores_df$Condition[grep("Low", path_scores_df$Condition)] <- "Low"
+path_scores_df$Condition <- factor(path_scores_df$Condition, levels = c("Low", "High"))
+path_scores_df$CD44 <- path_scores_df$Condition
+path_scores_df$Pathway <- sub("_RNA", "", path_scores_df$Pathway)
+
+path_scores_df$TotalScore_scale <- scale(path_scores_df$TotalScore)
+path_scores_df$TotalScore_scale[which(path_scores_df$Pathway == "T1")] <- scale(path_scores_df$TotalScore[which(path_scores_df$Pathway == "T1")])
+path_scores_df$TotalScore_scale[which(path_scores_df$Pathway == "T2")] <- scale(path_scores_df$TotalScore[which(path_scores_df$Pathway == "T2")])
+ggplot(path_scores_df)+geom_boxplot(aes(x=Pathway, y=TotalScore_scale, fill = CD44))+theme_classic()+scale_fill_manual(values = c("#7DB0DDFF", "#E093C3FF"))+labs(x = "hPSC Marker Gene Set", y = "Gene Set Enrichment Score")
+ggsave(filename = '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/CD44_Sorted_RNA_T_Score_Boxplot.pdf', height = 2.5, width = 3, dpi = 600)
+
+head(path_scores_df)   # need Donor, Pathway, CD44 columns; check the CD44 level names
+lv <- levels(factor(path_scores_df$CD44))   # e.g. c("CD44 high", "CD44 low"); the fill order follows this
+path_scores_df$Donor <- sub("_CD44.*", "", path_scores_df$Sample)   # Adult1, Adult2, Neo
+# paired t-test by donor within each gene set
+stats_df <- path_scores_df %>%
+  group_by(Pathway, Donor, CD44) %>%
+  summarise(score = mean(TotalScore_scale), .groups = "drop") %>%   # collapses any technical reps
+  pivot_wider(names_from = CD44, values_from = score) %>%
+  group_by(Pathway) %>%
+  summarise(p = t.test(.data[[lv[1]]], .data[[lv[2]]], paired = TRUE)$p.value,
+            y = max(c(.data[[lv[1]]], .data[[lv[2]]])))
+stats_df
+
+# points and donor lines sit on the dodged box positions
+pts <- path_scores_df %>%
+  group_by(Pathway, Donor, CD44) %>%
+  summarise(score = mean(TotalScore_scale), .groups = "drop") %>%
+  mutate(x = as.numeric(factor(Pathway)) + ifelse(CD44 == lv[1], -0.1875, 0.1875))
+
+ggplot(path_scores_df) +
+  geom_boxplot(aes(x = Pathway, y = TotalScore_scale, fill = CD44), outlier.shape = NA) +
+  geom_line(data = pts, aes(x = x, y = score, group = interaction(Pathway, Donor)), colour = "grey40") +
+  geom_point(data = pts, aes(x = x, y = score, shape = Donor), size = 2) +
+  geom_text(data = stats_df, aes(x = Pathway, y = y + 0.1 * diff(range(pts$score)),
+                                 label = paste0("p = ", signif(p, 2)))) +
+  scale_shape_manual(values = c(Adult1 = 16, Adult2 = 17, Neo = 15)) +
+  theme_classic() +
+  scale_fill_manual(values = c("#7DB0DDFF", "#E093C3FF")) +
+  labs(x = "hPSC Marker Gene Set", y = "Gene Set Enrichment Score") +
+  theme(axis.text = element_text(colour = "black"))
+ggsave(filename = '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/CD44_Sorted_RNA_T_Score_Boxplot_with_stats.pdf', height = 2.5, width = 3, dpi = 600)
+
+library(biomaRt)
+mart <- useMart("ensembl", dataset = "hsapiens_gene_ensembl")
+gene_lengths <- getBM(
+  attributes = c("ensembl_gene_id", "transcript_length"),
+  filters = "ensembl_gene_id",
+  values = rownames(count_matrix),
+  mart = mart
+) %>%
+  group_by(ensembl_gene_id) %>%
+  summarise(length = median(transcript_length))
+
+
+# Run PCA on corrected matrix
+pca <- prcomp(t(vsd_batch_corrected), scale. = TRUE)
+
+# Build PCA data frame
+pca_df <- as.data.frame(pca$x)
+pca_df$Sample <- rownames(pca_df)
+pca_df$CD44 <- vsd$CD44
+pca_df$Donor <- vsd$Patient
+
+# Variance explained
+var_explained <- round(100 * (pca$sdev^2 / sum(pca$sdev^2)), 1)
+
+# ggplot PCA
+ggplot(pca_df, aes(x = PC1, y = PC2, color = CD44, shape = Donor)) +
+  geom_point(size = 3)+
+  labs(x = paste0("PC1 (", var_explained[1], "%)"),
+       y = paste0("PC2 (", var_explained[2], "%)")) +
+  theme_test()+coord_fixed(ratio = 1.5)+geom_hline(yintercept = 0, linetype = "dashed", color = "grey")+geom_vline(xintercept = 0, linetype = "dashed", color = "grey")+scale_color_manual(values = c("#7DB0DDFF", "#E093C3FF"))
+ggsave(filename = '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/CD44_Sorted_RNA_PCA.pdf', height = 3, width = 3.2, dpi = 600)
+```
+
+## Figure 5G | Blended T1/T2 score, integrated primary melanocytes
+
+```{r Figure 5G}
+outputDir <- "/Users/fattahilab/Desktop/Manuscript Figures/"
+Idents(mature.melanocytes) <- "Cell.Type"
+DefaultAssay(mature.melanocytes) <- "RNA"
+mat.mel.DE <- FindAllMarkers(mature.melanocytes, only.pos = T)
+T1.enriched <- mat.mel.DE$gene[mat.mel.DE$cluster == "T1 Melanocyte" & mat.mel.DE$p_val_adj < 0.05]
+T2.enriched <- mat.mel.DE$gene[mat.mel.DE$cluster == "T2 Melanocyte" & mat.mel.DE$p_val_adj < 0.05]
+T1.mel.markers <- T1.enriched[T1.enriched %in% rownames(Primary.Melanocytes.Healthy)][1:100]
+T2.mel.markers <- T2.enriched[T2.enriched %in% rownames(Primary.Melanocytes.Healthy)][1:100]
+Primary.Melanocytes.Healthy <- AddModuleScore(Primary.Melanocytes.Healthy, features = list(T1.mel.markers), name = "T1.Melanocyte.signture")
+Primary.Melanocytes.Healthy <- AddModuleScore(Primary.Melanocytes.Healthy, features = list(T2.mel.markers), name = "T2.Melanocyte.signture")
+
+FeaturePlot(Primary.Melanocytes.Healthy, features = c("T1.Melanocyte.signture1", "T2.Melanocyte.signture1"), blend = TRUE, cols = c("#009FD8", "#D169D0"), pt.size = 1, order = T, blend.threshold = .5)
+ggsave(paste0(outputDir, "/Primary.Melanocytes.All.T1.T2.Score.blend.jpeg"), width = 25, height = 5, dpi = 320)
+```
+
+## Figure 5H | Proportions by developmental stage and A-P region
+
+```{r Figure 5H}
+Primary.Melanocytes.Healthy$T2minusnegT1 <- Primary.Melanocytes.Healthy$T2.Melanocyte.signture1 + -(Primary.Melanocytes.Healthy$T1.Melanocyte.signture1)
+T1like.Cells <- WhichCells(Primary.Melanocytes.Healthy, expression = T2minusnegT1 < 0)
+T2like.Cells <- WhichCells(Primary.Melanocytes.Healthy, expression = T2minusnegT1 > 0)
+Idents(object = Primary.Melanocytes.Healthy, cells = T1like.Cells) <- "T1-like"
+Idents(object = Primary.Melanocytes.Healthy, cells = T2like.Cells) <- "T2-like"
+Primary.Melanocytes.Healthy <- AddMetaData(Primary.Melanocytes.Healthy, col.name = "T_prediction", metadata = Idents(Primary.Melanocytes.Healthy))
+levels <- c("T1-like", "T2-like")
+Primary.Melanocytes.Healthy@meta.data$T_prediction <- factor(x = Idents(Primary.Melanocytes.Healthy), levels = levels)
+
+ggplot(Primary.Melanocytes.Healthy@meta.data, aes(x = Stage, fill = T_prediction)) + geom_bar(position = "fill") +theme_light() + theme(axis.text.x = element_text(angle = 90, vjust = .5, size = 15, colour = "black", hjust = 1), axis.title.x = element_blank(),legend.text = element_text(size = 15), legend.title = element_text(size = 15), axis.text.y.left = element_text(size = 15, colour = "black"), axis.title.y = element_text(size = 15))+ scale_fill_manual(values=c(dir_D30_celltype_cols, indir_D59_celltype_cols))
+ggsave(paste0(outputDir, "/BarPlot","Primary.Melanocytes.Healthy.T_prediction", "Stage" ,".pdf"), width = 4, height = 4, dpi = 320, limitsize = FALSE)
+
+ggplot(Primary.Melanocytes.Healthy@meta.data, aes(x = APaxis, fill = T_prediction)) + geom_bar(position = "fill") +theme_light() + theme(axis.text.x = element_text(angle = 90, vjust = .5, size = 15, colour = "black", hjust = 1), axis.title.x = element_blank(),legend.text = element_text(size = 15), legend.title = element_text(size = 15), axis.text.y.left = element_text(size = 15, colour = "black"), axis.title.y = element_text(size = 15))+ scale_fill_manual(values=c(dir_D30_celltype_cols, indir_D59_celltype_cols))
+ggsave(paste0(outputDir, "/BarPlot","Primary.Melanocytes.Healthy.T_prediction", "APaxis" ,".pdf"), width = 5, height = 4, dpi = 320, limitsize = FALSE)
+
+ggplot(Primary.Melanocytes.Healthy@meta.data, aes(x = Dataset_Sample, fill = T_prediction)) + geom_bar(position = "fill") +theme_light() + theme(axis.text.x = element_text(angle = 90, vjust = .5, size = 15, colour = "black", hjust = 1), axis.title.x = element_blank(),legend.text = element_text(size = 15), legend.title = element_text(size = 15), axis.text.y.left = element_text(size = 15, colour = "black"), axis.title.y = element_text(size = 15))+ scale_fill_manual(values=c(dir_D30_celltype_cols, indir_D59_celltype_cols))
+ggsave(paste0(outputDir, "/BarPlot","Primary.Melanocytes.Healthy.T_prediction", ".bySample" ,".pdf"), width = 7, height = 5, dpi = 320, limitsize = FALSE)
+```
+
+## Figure 5J | TCGA deconvolution ternary plot
+
+Labelled `Figure S8 A` in the source; promoted from supplementary to main in the revision.
+
+```{r Figure 5J}
+theta_t1s1 <- read.csv('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/TCGA/theta_t1s1.csv', row.names = 1)
+rownames(theta_t1s1) <- gsub("\\.", "-", rownames(theta_t1s1))
+library(Ternary)
+
+theta_t1s1 <- theta_t1s1[TCGA.metadata$sampleID,]
+rownames(theta_t1s1) == TCGA.metadata$sampleID
+theta_t1s1$Lineage <- TCGA.metadata$Main_Lineage_Res1
+
+pdf(file = '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/TCGA_Deconvolution_TernaryPlot.pdf')
+# Assign colors by lineage
+lineage_colors <- c("Uncommitted" = "#33B08DFF", 
+                    "T1_Lineage" = "#7DB0DDFF", 
+                    "T2_Lineage" = "#E093C3FF")
+
+# Extract matrix of ternary coordinates
+tern_coords <- as.matrix(theta_t1s1[, c("Uncommitted", "T1.Lineage", "T2.Lineage")])
+
+# Start ternary plot
+TernaryPlot(alab = "Uncommitted", 
+            blab = "T1 Lineage", 
+            clab = "T2 Lineage",
+            grid.lines = 5)
+
+# Add points
+TernaryPoints(
+  tern_coords,
+  col = lineage_colors[theta_t1s1$Lineage],
+  pch = 16,
+  cex = 1.2, 
+)
+dev.off()
+```
+
+## Figures 5K and S9G | Survival curves
+
+```{r Figures 5K and S9G}
+t1_cols <- c("#33B08DFF", "#7DB0DDFF", "#E093C3FF")
+t1_order <- c("Uncommitted", "T1 Lineage", "T2 Lineage")
+
+DFS <- subset(TCGA.metadata, subset = !is.na(OS))
+
+#not censoring, convert months to years
+DFS$Survial.Time.Years <- DFS$OS.time/365
+
+#create survival object
+surv<-Surv(DFS$Survial.Time.Years, DFS$OS)
+
+
+DFS$Main_Lineage <- factor(DFS$Main_Lineage_CellType_Res1, levels = c("Uncommitted", "T1 Lineage", "T2 Lineage"))
+km_fit <- survfit(Surv(Survial.Time.Years, OS) ~ Main_Lineage, data=DFS)
+ggsurvplot(km_fit, pval = TRUE, palette = c("#33B08DFF", "#7DB0DDFF", "#E093C3FF"))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/TCGA_Survival_Plot_All_Lineage.pdf', height = 3,width = 4, dpi = 320)
+
+DFS.sub <- DFS[which(DFS$Main_Lineage_CellType_Res1 %in% c("T1 Lineage", "T2 Lineage")),]
+DFS.sub$Main_Lineage <- factor(DFS.sub$Main_Lineage_CellType_Res1, levels = c("T1 Lineage", "T2 Lineage"))
+DFS.sub$Main_Lineage <- relevel(DFS.sub$Main_Lineage_CellType_Res1, ref = "T1 Lineage")
+
+DFS.sub$Main_Lineage <- factor(DFS.sub$Main_Lineage_CellType_Res1, levels = c("T1 Lineage", "T2 Lineage"))
+km_fit <- survfit(Surv(Survial.Time.Years, OS) ~ Main_Lineage, data=DFS.sub)
+ggsurvplot(km_fit, pval = TRUE, palette = c("#7DB0DDFF", "#E093C3FF"), conf.int = T)
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/TCGA_Survival_Plot_Tonly.pdf', height = 3,width = 4, dpi = 320)
+
+DFS$Main_Lineage_CellType_Res1 <- factor(DFS$Main_Lineage_CellType_Res1, levels = c("T1 Lineage", "T2 Lineage", "Uncommitted"))
+cox2 <- coxph(Surv(Survial.Time.Years, OS) ~ Main_Lineage_CellType_Res1 + 
+                age_at_initial_pathologic_diagnosis+
+                pathologic_stage +
+                melanoma_ulceration_indicator +
+                breslow_depth_value +
+                radiation_therapy +
+                postoperative_rx_tx, data = DFS)
+results <- summary(cox2)
+results$coefficients[1,c(2,5)]
+```
+
+## Figure S9A | Bulk ATAC-seq PCA
+
+```{r Figure S9A}
+dt <- read.csv('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/bulkATAC/peak_counts.tsv', header=FALSE, sep = "\t")
+# merged_peaks.bed has 3 columns; multicov appends one column per BAM
+peaks <- dt[, 1:3]
+counts <- as.matrix(dt[, c(4:9)])
+# give sample names to columns (match your *.shifted.bam order)
+colnames(counts) <- c("Adult_1_CD44h","Adult_1_CD44l", "Adult_2_CD44h", "Adult_2_CD44l", "Neo_1_CD44h", "Neo_1_CD44l")
+rownames(counts) <- paste(peaks$V1, peaks$V2, peaks$V3, sep = "-")
+counts <- counts[-which(rowSums(counts) == 0),]
+
+cond <- data.frame(
+  row.names = colnames(counts),
+  group = c("CD44h","CD44l","CD44h", "CD44l","CD44h", "CD44l"),
+  sample = c("Adult_1_CD44h","Adult_1_CD44l", "Adult_2_CD44h", "Adult_2_CD44l", "Neo_1_CD44h", "Neo_1_CD44l"),
+  patient = c("Adult_1","Adult_1", "Adult_2", "Adult_2", "Neo_1", "Neo_1"))
+
+dds <- DESeqDataSetFromMatrix(countData = counts, colData = cond, design = ~ group)
+dds <- estimateSizeFactors(dds)
+dds <- DESeq(dds)
+
+# VST transform
+vsd <- vst(dds, blind = FALSE)  # keep design information
+vsd_mat <- assay(vsd)
+
+# Remove patient batch effect
+vsd_batch_corrected <- removeBatchEffect(vsd_mat, batch = vsd$patient)
+
+# Run PCA on corrected matrix
+pca <- prcomp(t(vsd_batch_corrected), scale. = TRUE)
+
+# Build PCA data frame
+pca_df <- as.data.frame(pca$x)
+pca_df$Sample <- rownames(pca_df)
+pca_df$CD44 <- vsd$group
+pca_df$Donor <- vsd$patient
+
+# Variance explained
+var_explained <- round(100 * (pca$sdev^2 / sum(pca$sdev^2)), 1)
+
+# ggplot PCA
+ggplot(pca_df, aes(x = PC1, y = PC2, color = CD44, shape = Donor)) +
+  geom_point(size = 3)+
+  labs(x = paste0("PC1 (", var_explained[1], "%)"),
+       y = paste0("PC2 (", var_explained[2], "%)")) +
+  theme_test()+coord_fixed(ratio = 1.5)+geom_hline(yintercept = 0, linetype = "dashed", color = "grey")+geom_vline(xintercept = 0, linetype = "dashed", color = "grey")+scale_color_manual(values = c("#7DB0DDFF", "#E093C3FF"))
+ggsave(filename = '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/CD44_Sorted_ATAC_PCA.pdf', height = 3, width = 3.2, dpi = 600)
+```
+
+## Figure S9B | Differential accessibility at MITF and MITF targets
+
+```{r Figure S9B}
+rld <- rlog(dds, blind = TRUE)     # or blind = FALSE, see below
+rlog_mat <- as.data.frame(assay(rld))
+rlog_mat$chr_region <- rownames(rlog_mat)
+rlog_mat <- merge(rlog_mat, annot_df, by = "chr_region", all.x = T)
+
+rlog_mat_sub <- rlog_mat[which(rlog_mat$gene_symbol %in% c("MITF", "SOX10", "TYR", "DCT", "PMEL", "MLANA", "TYRP1")),]
+
+cd44_res <- as.data.frame(results(dds, contrast = c("group", "CD44h", "CD44l")))
+cd44_res <- cd44_res[complete.cases(cd44_res),]
+cd44_res$chr_region <- rownames(cd44_res)
+cd44_res <- merge(cd44_res, annot_df, by = "chr_region", all.x = T)
+
+cd44_res_sub <- cd44_res[which(cd44_res$gene_symbol %in% c("MITF", "TYR", "DCT", "PMEL", "TYRP1")),]
+cd44_res_sub$neglogp <- -log(cd44_res_sub$pvalue)
+ggdotchart(cd44_res_sub, x = "chr_region", y = "log2FoldChange", color = "gene_symbol", group = "gene_symbol", add = "segments", sorting = "descending", rotate = T, dot.size = "neglogp", shape = "region")+theme(legend.position = "right")+ force_panelsizes(rows = unit(10, "cm"), cols = unit(5, "cm"))+theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+
+cd44_res_sub$gene_symbol <- factor(cd44_res_sub$gene_symbol, levels = c("MITF", "TYR", "DCT", "TYRP1", "PMEL"))
+ggdotchart(cd44_res_sub, x = "chr_region", y = "log2FoldChange", color = "gene_symbol", group = "gene_symbol", add = "segments", sorting = "descending", rotate = F, dot.size = "neglogp", shape = "region")+theme(legend.position = "right")+ force_panelsizes(rows = unit(5, "cm"), cols = unit(12, "cm"))+theme(axis.text.x = element_blank(), axis.ticks.x = element_blank())
+ggsave(paste0(outputDir, "/MITF_and_targets_DA" ,".pdf"), width = 7, height = 5, dpi = 320, limitsize = FALSE)
+```
+
+## Figure S9D | Integrated primary melanocyte UMAP by dataset
+
+```{r Figure S9D}
+DimPlot(Primary.Melanocytes.Healthy, reduction = "umap", group.by = "Dataset", label = FALSE, pt.size = .5)+theme_void()+theme(legend.position = "right")
+ggsave(paste0(outputDir, "/UMAP","Primary.Melanocytes.Healthy.Subtypes" ,".jpeg"), width = 5, height = 4, dpi = 320, limitsize = FALSE)
+
+DimPlot(Primary.Melanocytes.Healthy, reduction = "umap", group.by = "Dataset", split.by = "Dataset", label = FALSE, pt.size = .1, ncol = 4)+theme_void()+theme(legend.position = "right")
+ggsave(paste0(outputDir, "/UMAP","Primary.Melanocytes.Healthy.splitby.Dataset" ,".jpeg"), width = 7, height = 5, dpi = 320, limitsize = FALSE)
+
+```
+
+## Figure S9F | Melanoma patient metadata by lineage assignment
+
+```{r Figure S9F}
+TCGA.metadata <- read.csv('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/TCGA/Xena/TCGA_full_metadata.csv', row.names = 1)
+TCGA.metadata <- TCGA.metadata[which(TCGA.metadata$sampleID %in% gsub("\\.", "-", colnames(df))),]
+
+theta_t1s1_lineage <- lineage_determination(theta = theta_t1s1, cell_type_order = t1_order, cell_type_cols = t1_cols)
+theta_t1s1_DFS <- survival_analysis(meta = TCGA.metadata, theta_lineage = theta_t1s1_lineage, cell_type_order = t1_order, cell_type_cols = t1_cols)
+
+samples <- TCGA.metadata$sampleID
+
+theta_lineage <- theta_t1s1_lineage
+TCGA.metadata$Main_Lineage_Res1 <- NA
+TCGA.metadata$Main_Lineage_CellType_Res1 <- NA
+for(i in 1:length(samples)){
+    TCGA.metadata$Main_Lineage_Res1[which(TCGA.metadata$sampleID == samples[i])] <- unique(theta_lineage$Lineage$Main_Lineage[which(theta_lineage$Lineage$Sample == samples[i])])
+    TCGA.metadata$Main_Lineage_CellType_Res1[which(TCGA.metadata$sampleID == samples[i])] <- unique(theta_lineage$CellType$Main_Lineage_CellType[which(theta_lineage$CellType$Sample == samples[i])])
+}
+
+TCGA.metadata$Subtype_other[is.na(TCGA.metadata$Subtype_other)] <- "Unknown"
+TCGA.metadata$Subtype_other[TCGA.metadata$Subtype_other == "-"] <- "Unknown"
+TCGA.metadata$Tissue.Site[is.na(TCGA.metadata$Tissue.Site)] <- "Unknown"
+TCGA.metadata$Tissue.Site[TCGA.metadata$Tissue.Site == ""] <- "Unknown"
+TCGA.metadata$melanoma_clark_level_value[is.na(TCGA.metadata$melanoma_clark_level_value)] <- "Unknown"
+TCGA.metadata$melanoma_ulceration_indicator[is.na(TCGA.metadata$melanoma_ulceration_indicator)] <- "Unknown"
+
+unique(TCGA.metadata$Subtype_other)
+TCGA.metadata$Subtype_other <- factor(TCGA.metadata$Subtype_other, levels = c("Unknown", "Triple_WT", "NF1_Any_Mutants", "RAS_Hotspot_Mutants", "BRAF_Hotspot_Mutants"))
+
+unique(TCGA.metadata$Tissue.Site)
+TCGA.metadata$Tissue.Site <- factor(TCGA.metadata$Tissue.Site, levels = c("Unknown", "Distant Metastasis", "Regional Lymph Node", "Regional Cutaneous or Subcutaneous Tissue", "Primary Tumor"))
+
+unique(TCGA.metadata$melanoma_clark_level_value)
+TCGA.metadata$melanoma_clark_level_value <- factor(TCGA.metadata$melanoma_clark_level_value, levels = c("Unknown", "V", "IV", "III", "II", "I"))
+
+unique(TCGA.metadata$melanoma_ulceration_indicator)
+TCGA.metadata$melanoma_ulceration_indicator <- factor(TCGA.metadata$melanoma_ulceration_indicator, levels = c("Unknown", "YES", "NO"))
+
+ggplot(TCGA.metadata[which(TCGA.metadata$Main_Lineage_Res1 == "Uncommitted"),], aes(x = "", fill=Subtype_other))+geom_bar(width = 1)+coord_polar("y")+theme_void()+scale_fill_manual(values = c("grey", hcl.colors(4, "Hawaii", rev = T)))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Uncommitted_mutation_Pie.pdf', height = 4,width = 4, dpi = 320)
+ggplot(TCGA.metadata[which(TCGA.metadata$Main_Lineage_Res1 == "T1_Lineage"),], aes(x = "", fill=Subtype_other))+geom_bar(width = 1)+coord_polar("y")+theme_void()+scale_fill_manual(values = c("grey", hcl.colors(4, "Hawaii", rev = T)))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/T1_mutation_Pie.pdf', height = 4,width = 4, dpi = 320)
+ggplot(TCGA.metadata[which(TCGA.metadata$Main_Lineage_Res1 == "T2_Lineage"),], aes(x = "", fill=Subtype_other))+geom_bar(width = 1)+coord_polar("y")+theme_void()+scale_fill_manual(values = c("grey", hcl.colors(4, "Hawaii", rev = T)))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/T2_mutation_Pie.pdf', height = 4,width = 4, dpi = 320)
+
+ggplot(TCGA.metadata[which(TCGA.metadata$Main_Lineage_Res1 == "Uncommitted"),], aes(x = "", fill=Tissue.Site))+geom_bar(width = 1)+coord_polar("y")+theme_void()+scale_fill_manual(values = c("grey", hcl.colors(4, "Lajolla", rev = T)))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Uncommitted_tissue_origin_Pie.pdf', height = 4,width = 4, dpi = 320)
+ggplot(TCGA.metadata[which(TCGA.metadata$Main_Lineage_Res1 == "T1_Lineage"),], aes(x = "", fill=Tissue.Site))+geom_bar(width = 1)+coord_polar("y")+theme_void()+scale_fill_manual(values = c("grey", hcl.colors(4, "Lajolla", rev = T)))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/T1_tissue_origin_Pie.pdf', height = 4,width = 4, dpi = 320)
+ggplot(TCGA.metadata[which(TCGA.metadata$Main_Lineage_Res1 == "T2_Lineage"),], aes(x = "", fill=Tissue.Site))+geom_bar(width = 1)+coord_polar("y")+theme_void()+scale_fill_manual(values = c("grey", hcl.colors(4, "Lajolla", rev = T)))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/T2_tissue_origin_Pie.pdf', height = 4,width = 4, dpi = 320)
+
+ggplot(TCGA.metadata[which(TCGA.metadata$Main_Lineage_Res1 == "Uncommitted"),], aes(x = "", fill=melanoma_clark_level_value))+geom_bar(width = 1)+coord_polar("y")+theme_void()+scale_fill_manual(values = c("grey", hcl.colors(5, "Turku", rev = T)))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Uncommitted_clark_level_Pie.pdf', height = 4,width = 4, dpi = 320)
+ggplot(TCGA.metadata[which(TCGA.metadata$Main_Lineage_Res1 == "T1_Lineage"),], aes(x = "", fill=melanoma_clark_level_value))+geom_bar(width = 1)+coord_polar("y")+theme_void()+scale_fill_manual(values = c("grey", hcl.colors(5, "Turku", rev = T)))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/T1_clark_level_Pie.pdf', height = 4,width = 4, dpi = 320)
+ggplot(TCGA.metadata[which(TCGA.metadata$Main_Lineage_Res1 == "T2_Lineage"),], aes(x = "", fill=melanoma_clark_level_value))+geom_bar(width = 1)+coord_polar("y")+theme_void()+scale_fill_manual(values = c("grey", hcl.colors(5, "Turku", rev = T)))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/T2_clark_level_Pie.pdf', height = 4,width = 4, dpi = 320)
+
+ggplot(TCGA.metadata[which(TCGA.metadata$Main_Lineage_Res1 == "Uncommitted"),], aes(x = "", fill=melanoma_ulceration_indicator))+geom_bar(width = 1)+coord_polar("y")+theme_void()+scale_fill_manual(values = c("grey", hcl.colors(2, "Fall", rev = T)))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Uncommitted_ulcer_Pie.pdf', height = 4,width = 4, dpi = 320)
+ggplot(TCGA.metadata[which(TCGA.metadata$Main_Lineage_Res1 == "T1_Lineage"),], aes(x = "", fill=melanoma_ulceration_indicator))+geom_bar(width = 1)+coord_polar("y")+theme_void()+scale_fill_manual(values = c("grey", hcl.colors(2, "Fall", rev = T)))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/T1_ulcer_Pie.pdf', height = 4,width = 4, dpi = 320)
+ggplot(TCGA.metadata[which(TCGA.metadata$Main_Lineage_Res1 == "T2_Lineage"),], aes(x = "", fill=melanoma_ulceration_indicator))+geom_bar(width = 1)+coord_polar("y")+theme_void()+scale_fill_manual(values = c("grey", hcl.colors(2, "Fall", rev = T)))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/T2_ulcer_Pie.pdf', height = 4,width = 4, dpi = 320)
+```
+
+## Figure S9E and Supplementary Tables 2-3 | Per-donor composition
+
+### Metadata export
+
+```{r Primary melanocyte metadata export}
+load("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/melanocytes/Primary.Melanocytes.Healthy.RData")
+length(table(Primary.Melanocytes.Healthy$Sample_ID))
+primary_mel_metadata <- Primary.Melanocytes.Healthy@meta.data
+write.csv(primary_mel_metadata, paste0(outputDir, "/primary_mel_metadata.csv"))
+table(primary_mel_metadata$DVaxis)
+primary_mel_metadata$DVaxis <- as.character(primary_mel_metadata$DVaxis)
+primary_mel_metadata$DVaxis[which(primary_mel_metadata$DVaxis == "Ambigious")] <- "Ambiguous"
+```
+
+### Supplementary tables and per-donor proportions
+
+```{r Figure S9E and Supplementary Tables 2-3}
+# =============================================================================
+# Supplementary tables: integrated primary human melanocyte datasets
+# Figure 5H and Figure S9D-E; Reviewer 1 comments 7, 12, 17 and 22
+#
+# Builds one workbook:
+#   Notes        provenance, column definitions, site -> region mapping
+#   Table A      one row per donor: reported metadata + T1/T2 composition
+#   Table B      one row per dataset: donors, cells retained, T1/T2 composition
+#   Table C      one row per anterior-posterior region (Figure 5H source data)
+#   Table D      dataset x region, so the gradient can be read within datasets
+#   Integrity    reconciliation checks
+#
+# Percentages are written as Excel formulas over the count columns, so the
+# arithmetic is visible and the file stays internally consistent if a row is
+# edited. Set PCT_AS_FORMULA <- FALSE for static values instead.
+# =============================================================================
+
+library(dplyr)
+library(tidyr)
+library(openxlsx)
+
+## ------------------------------------------------------------------ input --
+# From the Seurat object:
+md <- Primary.Melanocytes.Healthy@meta.data
+md$cell <- colnames(Primary.Melanocytes.Healthy)
+
+
+out_file        <- "Samuel_SuppTables_human_datasets.xlsx"
+PCT_AS_FORMULA  <- TRUE
+
+## ------------------------------------------------------------- column map --
+# Donor key: Dataset_Sample, NOT Sample_ID. The labels S1-S5 are reused across
+# the Lyko, Haniffa and Guttman datasets, so deduplicating on Sample_ID
+# collapses 67 distinct donors to 61.
+DONOR   <- "Dataset_Sample"
+DATASET <- "Dataset"
+SITE    <- "Tissue_Site"    # reported collection site
+REGION  <- "APaxis"         # anterior / trunk / posterior assignment
+CLASS   <- "T_prediction"   # per-cell T1-like / T2-like call
+
+region_levels <- c("Anterior", "Trunk", "Posterior", "Mix", "Undisclosed")
+region_labels <- c("Anterior", "Trunk", "Posterior", "Mix", "Not assigned")
+
+## ---------------------------------------------------------------- helpers --
+# "Unknown" / "Undisclosed" are how the source datasets encode missing values.
+# Relabel them so a reader does not read them as a reported category.
+as_reported <- function(x) {
+  x <- as.character(x)
+  x[is.na(x) | x %in% c("Unknown", "unknown", "Undisclosed", "NA", "")] <- "Not reported"
+  x
+}
+
+counts_of <- function(df, ...) {
+  df %>%
+    group_by(...) %>%
+    summarise(
+      Donors          = n_distinct(.data[[DONOR]]),
+      `Cells scored`  = n(),
+      `T1-like (n)`   = sum(.data[[CLASS]] == "T1-like"),
+      `T2-like (n)`   = sum(.data[[CLASS]] == "T2-like"),
+      .groups = "drop"
+    )
+}
+
+# Insert empty percentage columns straight after their numerator column.
+with_pct_cols <- function(df) {
+  df$`T1-like (%)` <- NA_real_
+  df$`T2-like (%)` <- NA_real_
+  df %>% relocate(`T1-like (%)`, .after = `T1-like (n)`) %>%
+         relocate(`T2-like (%)`, .after = `T2-like (n)`)
+}
+
+## ------------------------------------------------------------------ prep --
+stopifnot(all(c(DONOR, DATASET, SITE, REGION, CLASS) %in% names(md)))
+
+md <- md %>%
+  mutate(
+    .donor   = .data[[DONOR]],
+    .dataset = .data[[DATASET]],
+    .region  = factor(.data[[REGION]], levels = region_levels, labels = region_labels),
+    .class   = .data[[CLASS]]
+  )
+
+if (any(is.na(md$.region)))
+  warning("Unmapped ", REGION, " values: ",
+          paste(unique(md[[REGION]][is.na(md$.region)]), collapse = ", "))
+if (!all(md$.class %in% c("T1-like", "T2-like")))
+  warning("Unexpected ", CLASS, " values: ",
+          paste(setdiff(unique(md$.class), c("T1-like", "T2-like")), collapse = ", "))
+
+## ------------------------------- Table A: donor metadata and composition ---
+# Answers R1 #17 (reported site, assigned region, donor sex and age) and the
+# per-donor half of R1 #7 and #12. One row per donor.
+tabA <- md %>%
+  group_by(Dataset = .dataset, `Donor ID` = .donor) %>%
+  summarise(
+    `Donor label in source` = dplyr::first(Sample_ID),
+    `Reported collection site` = as_reported(dplyr::first(.data[[SITE]])),
+    `Assigned A-P region`      = as.character(dplyr::first(.region)),
+    `Dorsoventral assignment`  = as_reported(dplyr::first(DVaxis)),
+    `Central-peripheral assignment` = as_reported(dplyr::first(CPaxis)),
+    `Developmental stage` = as_reported(dplyr::first(Stage)),
+    Sex                   = as_reported(dplyr::first(Sex)),
+    `Age as reported`     = as_reported(dplyr::first(Age)),
+    `Age group`           = as_reported(dplyr::first(Age_Group)),
+    `Race as reported`    = as_reported(dplyr::first(Race)),
+    `Tissue layer`        = as_reported(dplyr::first(Tissue)),
+    `Disease status`      = as_reported(dplyr::first(Disease_Status)),
+    `Cells scored`        = n(),
+    `T1-like (n)`         = sum(.class == "T1-like"),
+    `T2-like (n)`         = sum(.class == "T2-like"),
+    .groups = "drop"
+  ) %>%
+  arrange(Dataset, `Donor ID`) %>%
+  with_pct_cols()
+
+## ---------------------------------------- Table B: per-dataset composition --
+# Answers R1 #7 and #12 at dataset level, and supplies the "cells retained per
+# dataset" figure requested in R1 #22. Cells EXCLUDED by the quality filters
+# are not recoverable from this object; take those from the QC logs and add
+# them to the processing table.
+tabB <- counts_of(md, Dataset = .dataset) %>%
+  arrange(desc(`Cells scored`)) %>%
+  with_pct_cols()
+
+## ------------------------------------- Table C: region composition (5H) ----
+per_donor <- md %>%
+  group_by(.region, .donor) %>%
+  summarise(p = 100 * mean(.class == "T2-like"), .groups = "drop")
+
+tabC <- counts_of(md, Region = .region) %>%
+  left_join(
+    per_donor %>%
+      group_by(Region = .region) %>%
+      summarise(
+        `Mean of per-donor T2-like (%)` = round(mean(p), 1),
+        `SD of per-donor T2-like (%)`   = round(sd(p), 1),
+        .groups = "drop"
+      ),
+    by = "Region"
+  ) %>%
+  arrange(factor(Region, levels = region_labels)) %>%
+  with_pct_cols()
+
+## ------------------------------------------- Table D: region x dataset -----
+# R1 #12 asks for proportions computed within datasets. This table makes the
+# dataset composition of every region visible, including that the Anterior
+# group is contributed by a single dataset.
+tabD <- counts_of(md, Dataset = .dataset, Region = .region) %>%
+  dplyr::filter(`Cells scored` > 0) %>%
+  arrange(Dataset, factor(Region, levels = region_labels)) %>%
+  with_pct_cols()
+
+## ------------------------------------------------- site -> region mapping --
+site_map <- md %>%
+  group_by(`Reported collection site` = as_reported(.data[[SITE]])) %>%
+  summarise(
+    `Assigned A-P region` = paste(sort(unique(as.character(.region))), collapse = "; "),
+    Donors = n_distinct(.donor),
+    `Cells scored` = n(),
+    .groups = "drop"
+  ) %>%
+  arrange(`Assigned A-P region`, `Reported collection site`)
+
+## ---------------------------------------------------------- Integrity ------
+n_by_sample_id <- n_distinct(md$Sample_ID)
+integrity <- tibble::tibble(
+  Check = c(
+    "Cells in object",
+    "Cells summed over Table B (datasets)",
+    "Cells summed over Table C (regions)",
+    "Cells summed over Table A (donors)",
+    "T1-like + T2-like equals cells scored, every row of Table A",
+    "Distinct donors on Dataset_Sample",
+    "Distinct labels on Sample_ID alone",
+    "Donors whose metadata is not constant across their cells"
+  ),
+  Value = c(
+    nrow(md),
+    sum(tabB$`Cells scored`),
+    sum(tabC$`Cells scored`),
+    sum(tabA$`Cells scored`),
+    sum(tabA$`T1-like (n)` + tabA$`T2-like (n)` == tabA$`Cells scored`),
+    n_distinct(md$.donor),
+    n_by_sample_id,
+    md %>%
+      group_by(.donor) %>%
+      summarise(across(all_of(c(SITE, REGION, "Sex", "Age", "Stage")), n_distinct),
+                .groups = "drop") %>%
+      dplyr::select(-.donor) %>% {sum(rowSums(. > 1) > 0)}
+  ),
+  Expected = c(nrow(md), nrow(md), nrow(md), nrow(md),
+               nrow(tabA), n_distinct(md$.donor), "fewer: IDs collide", 0)
+)
+
+## ------------------------------------------------------------- workbook ----
+hdr  <- createStyle(textDecoration = "bold", fontName = "Arial", fontSize = 10,
+                    fgFill = "#F0EFEC", border = "bottom", halign = "left",
+                    valign = "top", wrapText = TRUE)
+body <- createStyle(fontName = "Arial", fontSize = 10, valign = "top")
+pct  <- createStyle(fontName = "Arial", fontSize = 10, numFmt = "0.0")
+
+# Percentage columns, written as formulas over their own count columns.
+pct_specs <- list(c("T1-like (%)", "T1-like (n)", "Cells scored"),
+                  c("T2-like (%)", "T2-like (n)", "Cells scored"))
+
+add_table <- function(wb, sheet, df, title) {
+  addWorksheet(wb, sheet)
+  writeData(wb, sheet, title, startRow = 1)
+  addStyle(wb, sheet, createStyle(textDecoration = "bold", fontName = "Arial",
+                                  fontSize = 11), rows = 1, cols = 1)
+  writeData(wb, sheet, df, startRow = 3, headerStyle = hdr)
+  addStyle(wb, sheet, body, rows = 4:(nrow(df) + 3), cols = 1:ncol(df),
+           gridExpand = TRUE, stack = TRUE)
+
+  if (PCT_AS_FORMULA) {
+    for (s in pct_specs) {
+      if (!all(s %in% names(df))) next
+      cp <- which(names(df) == s[1]); cn <- which(names(df) == s[2])
+      cd <- which(names(df) == s[3])
+      rows <- 4:(nrow(df) + 3)
+      f <- sprintf("IF(%s%d=0,\"\",ROUND(100*%s%d/%s%d,1))",
+                   int2col(cd), rows, int2col(cn), rows, int2col(cd), rows)
+      writeFormula(wb, sheet, f, startRow = 4, startCol = cp)
+      addStyle(wb, sheet, pct, rows = rows, cols = cp, gridExpand = TRUE, stack = TRUE)
+    }
+  } else {
+    for (s in pct_specs) {
+      if (!all(s %in% names(df))) next
+      df[[s[1]]] <- round(100 * df[[s[2]]] / df[[s[3]]], 1)
+      writeData(wb, sheet, df[[s[1]]], startRow = 4,
+                startCol = which(names(df) == s[1]), colNames = FALSE)
+    }
+  }
+  setColWidths(wb, sheet, cols = 1:ncol(df), widths = "auto")
+  freezePane(wb, sheet, firstActiveRow = 4)
+}
+
+notes <- tibble::tibble(
+  Item = c(
+    "Source",
+    "Cells",
+    "Donors",
+    "Donor key",
+    "Per-cell lineage call",
+    "Reported collection site",
+    "A-P region assignment",
+    "Missing values",
+    "Percentages",
+    "Cells excluded by QC",
+    "Anterior group",
+    "Caveat"
+  ),
+  Detail = c(
+    paste("Integrated Seurat object of eight published primary human melanocyte",
+          "datasets; metadata as distributed by each source study."),
+    paste(nrow(md), "melanocytes passing quality dplyr::filtering."),
+    paste(n_distinct(md$.donor), "donors.", n_by_sample_id,
+          "if counted on Sample_ID alone, which undercounts because S1 to S5 are",
+          "reused across the Lyko, Haniffa and Guttman datasets."),
+    paste0("Dataset_Sample (dataset prefix plus the source donor label). ",
+           "Sample_ID alone is not unique across datasets."),
+    paste0(CLASS, ": T1-like or T2-like, from the hPSC-derived T1 and T2 signature scores."),
+    paste("Site label as reported by the source dataset. Several donors carry a",
+          "pooled or non-specific label; these are assigned to Mix."),
+    paste("Anterior (head and neck), Trunk (torso and arms), Posterior (waist and",
+          "below). Mix = pooled sites spanning more than one region. Not assigned =",
+          "no usable site label. The mapping applied is listed below."),
+    "Source values of Unknown or Undisclosed are shown as Not reported.",
+    if (PCT_AS_FORMULA) "Live formulas over the count columns in the same row."
+      else "Static values, count divided by cells scored.",
+    paste("Not recoverable from this object, which holds retained cells only.",
+          "Take excluded counts from the QC logs for the processing table."),
+    paste("Contributed by a single dataset (Cho, three scalp donors). Table D gives",
+          "the dataset composition of every region."),
+    paste("Datasets differ in tissue source, developmental stage, dissociation and",
+          "chemistry, so composition is compared within datasets, not across them.")
+  )
+)
+
+wb <- createWorkbook()
+addWorksheet(wb, "Notes")
+writeData(wb, "Notes", "Supplementary tables: primary human melanocyte datasets", startRow = 1)
+addStyle(wb, "Notes", createStyle(textDecoration = "bold", fontName = "Arial",
+                                  fontSize = 12), rows = 1, cols = 1)
+writeData(wb, "Notes", notes, startRow = 3, headerStyle = hdr)
+addStyle(wb, "Notes", body, rows = 4:(nrow(notes) + 3), cols = 1:2,
+         gridExpand = TRUE, stack = TRUE)
+setColWidths(wb, "Notes", cols = 1:2, widths = c(28, 110))
+writeData(wb, "Notes", "Reported site to region mapping", startRow = nrow(notes) + 5)
+addStyle(wb, "Notes", createStyle(textDecoration = "bold", fontName = "Arial",
+                                  fontSize = 11), rows = nrow(notes) + 5, cols = 1)
+writeData(wb, "Notes", site_map, startRow = nrow(notes) + 7, headerStyle = hdr)
+
+add_table(wb, "Table A donors", tabA,
+          "Table A. Donor metadata and melanocyte lineage composition, one row per donor")
+add_table(wb, "Table B datasets", tabB,
+          "Table B. Cells retained and lineage composition per dataset")
+add_table(wb, "Table C regions", tabC,
+          "Table C. Lineage composition by anterior-posterior region (source data for Figure 5H)")
+add_table(wb, "Table D region x dataset", tabD,
+          "Table D. Lineage composition by region within each dataset")
+
+addWorksheet(wb, "Integrity")
+writeData(wb, "Integrity", "Reconciliation checks", startRow = 1)
+addStyle(wb, "Integrity", createStyle(textDecoration = "bold", fontName = "Arial",
+                                      fontSize = 11), rows = 1, cols = 1)
+writeData(wb, "Integrity", integrity, startRow = 3, headerStyle = hdr)
+setColWidths(wb, "Integrity", cols = 1:3, widths = c(62, 16, 20))
+
+saveWorkbook(wb, paste0(outputDir, out_file), overwrite = TRUE)
+message("wrote ", out_file)
+
+## Optional: flat csvs alongside the workbook
+# for (nm in c("tabA", "tabB", "tabC", "tabD"))
+#   write.csv(get(nm), paste0(nm, ".csv"), row.names = FALSE)
+```
+

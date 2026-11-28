@@ -1,0 +1,402 @@
+---
+title: "Figure 1 and Figure S1 | Melanogenic NCCs emerge during hPSC differentiation"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+> Requires objects built by the `pipeline/` notebooks. Run those first in the same
+> session, or load their saved outputs, before running the chunks below.
+
+## Figure 1C | UMAP, SOX10, proportions and annotation, stages 1-4
+
+```{r Figure 1C}
+# Stages 1-4. The source notebook had the full vector commented out with only D6_all
+# active; it is restored here so the chunk reproduces the published panel.
+# indir_D41_all runs through this same loop in figures/Figure_S4.Rmd (Figure S4F).
+datasets <- c("D6_all", "indir_D15_all", "indir_D22_all", "indir_D30_all")
+color.palettes <- c("D6_celltype_cols", "indir_D15_celltype_cols", "indir_D22_celltype_cols", "indir_D30_celltype_cols")
+#outputDir <- "/Users/fattahilab/Desktop/Manuscript Figures/"
+outputDir <- "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/"
+
+#UMAPs
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  cols <- get(color.palettes[i])
+  DimPlot(seur_obj, reduction = "umap", group.by = "Cell.Type", pt.size = 2, cols = cols) + theme_void() +theme(legend.position = "none")+ggtitle("")
+  ggsave(paste0(outputDir, "/UMAP.", datasets[i], ".Cell.Type.jpeg"), width = 4, height = 4, dpi = 320)
+}
+
+#SOX10 Expression
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  DotPlot(seur_obj, features = "SOX10", assay = "alra", scale = F, scale.min = 0, scale.max = 100) + theme(axis.text.x = element_text(angle = 90, vjust = .5, hjust = 1, size = 18), axis.text.y = element_text(size = 18), axis.title.y = element_blank(), axis.title.x = element_blank(), legend.text = element_text(size = 18), title = element_text(size = 18))+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))
+  ggsave(paste0(outputDir, "/DotPlot.", datasets[i], ".SOX10.pdf"), width = 6, height = 4, dpi = 320)
+}
+
+#CellType Proportion Plots
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  cols <- get(color.palettes[i])
+  ggplot(seur_obj@meta.data, aes(x = sample, fill = factor(seur_obj$Cell.Type, levels=rev(levels(seur_obj$Cell.Type))))) + geom_bar(position = "fill") +theme_minimal()  + theme(axis.text.x = element_blank(), axis.title.x = element_text(size = 15),legend.text = element_text(size = 15), legend.title = element_text(size = 15), axis.text.y.left = element_text(size = 15, colour = "black"), axis.title.y = element_text(size = 15)) + ylab("Proportion") + scale_fill_manual(values = rev(cols)) +xlab("") +NoLegend()
+  ggsave(paste0(outputDir, "/BarGraph.",datasets[i], "cell.type.proportions" ,".pdf"), width = 2, height = 4, dpi = 320, limitsize = FALSE)
+}
+```
+
+## Figure 1D | SOX10+ subclustering, stages 1-4
+
+```{r Figure 1D}
+# Stages 1-4. indir_D41_cr runs through this same loop in figures/Figure_S4.Rmd.
+datasets <- c("D6_cr", "indir_D15_cr", "indir_D22_cr", "indir_D30_cr")
+color.palettes <- c("D6_subtype_cols", "indir_D15_subtype_cols", "indir_D22_subtype_cols", "indir_D30_subtype_cols")
+outputDir <- "/Users/fattahilab/Desktop/Manuscript Figures/"
+
+#UMAPs
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  cols <- get(color.palettes[i])
+  DimPlot(seur_obj, reduction = "umap", group.by = "Subtype", pt.size = 2, cols = cols) + theme_void() +theme(legend.position = "none")+ggtitle("")
+  ggsave(paste0(outputDir, "/UMAP.", datasets[i], ".Subtype.jpeg"), width = 4, height = 4, dpi = 320)
+}
+```
+
+## Figures 1E-G and S1F-G | Lineage TF dot plots
+
+Source label read `S1G-H`; these are **S1F** (mesenchymal) and **S1G** (sensory/autonomic)
+in the revised numbering, because revised S1H is a new panel.
+
+```{r Figures 1E-G and S1F-G DotPlots}
+all.NCCs <- merge(D6_cr, c(indir_D15_cr, indir_D22_cr, indir_D30_cr))
+Uncommited <- c("SOX10", "SOX2", "FOXD3", "ETS1", "SNAI1", "SNAI2", "TFAP2A", "TFAP2B")
+Neuronal <- c("POU4F1", "NEUROG1", "ASCL1", "PHOX2A", "PHOX2B", "HAND2")
+Melanogenic <- c("MITF", "PAX3", "MEF2C", "POU3F2")
+Mesenchymal <- c("SOX9","TWIST1", "PRRX1")
+Glial <- c("EGR2", "SOX8", "NR2F1", "POU3F1", "NFATC4")
+all.lineal.markers <- c(Uncommited, Neuronal, Melanogenic, Glial, Mesenchymal)
+
+all.NCCs <- NormalizeData(all.NCCs)
+all.NCCs <- FindVariableFeatures(all.NCCs)
+all.NCCs <- ScaleData(all.NCCs, vars.to.regress = c("novelty.score", "S.Score", "G2M.Score", "percent.ribo"))
+
+DotPlot(all.NCCs, features = rev(all.lineal.markers), assay = "alra", group.by = "Subtype", scale = F) + theme(axis.text.x = element_text(angle = 90, vjust = .5, hjust = 1, size = 18), axis.text.y = element_text(size = 18), axis.title.y = element_blank(), axis.title.x = element_blank(), legend.text = element_text(size = 18), title = element_text(size = 18))+ ggtitle("NCC Lineal Markers")+coord_flip()+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))
+ggsave(paste0(outputDir, "/NCC_lineal_markers_dotplot.pdf"), width = 7, height = 8, dpi = 320)
+```
+
+## Figures 1E-G and S1F-G | TF activity heatmaps
+
+```{r Figures 1E-G and S1F-G TF Activity Heatmaps}
+datasets <- c("D6_all", "indir_D15_cr", "indir_D22_cr", "indir_D30_cr")
+dataset.groupings <- c(23,27,29,27)
+merged.regulons <- data.frame()
+for(i in 1:length(datasets)){
+  setwd(dir = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/SCENIC/SCENIC Datasets/", datasets[i], "/"))
+  scenicOptions <- readRDS(paste0("int/", datasets[i], ".scenicOptions.RDS"))
+  cellInfo <- readRDS(paste0("int/", datasets[i], ".cellInfo.Rds"))
+  tSNE_scenic <- readRDS(tsneFileName(scenicOptions))
+  aucell_regulonAUC <- loadInt(scenicOptions, "aucell_regulonAUC")
+  aucell_regulonAUC <- aucell_regulonAUC[onlyNonDuplicatedExtended(rownames(aucell_regulonAUC)),]
+  regulonActivity_byGrouping <- sapply(split(rownames(cellInfo), cellInfo[,dataset.groupings[i]]),
+                                      function(cells) rowMeans(getAUC(aucell_regulonAUC)[,cells]))
+  rownames(regulonActivity_byGrouping) <- sub(" .*", "", rownames(regulonActivity_byGrouping))
+  merged.regulons <- merge(merged.regulons, regulonActivity_byGrouping, by = 0, all = TRUE)
+  rownames(merged.regulons) <- merged.regulons$Row.names
+  merged.regulons <- merged.regulons[,-1]
+}
+
+merged.regulons[is.na(merged.regulons)] <- 0
+merged.regulons <- as.matrix(merged.regulons)
+merged.regulons.all <- merged.regulons[,c(2,5:12)]
+
+NCC <- c("SOX10", "SOX2", "FOXD3", "ETS1", "SNAI1", "SNAI2", "TFAP2A", "TFAP2B")
+Neuronal <- c("POU4F1", "NEUROG1", "ASCL1", "PHOX2A", "PHOX2B", "HAND2")
+Melanogenic <- c("MITF", "PAX3", "MEF2C", "POU3F2")
+Mesenchymal <- c("SOX9","TWIST1", "PRRX1")
+Glial <- c("EGR2", "SOX8", "NR2F1", "POU3F1", "NFATC4")
+
+
+TFs <- c(NCC, Neuronal, Melanogenic, Glial, Mesenchymal)
+TFs.extended <- gsub("$", "_extended", TFs)
+Lineal.regulons <- c()
+for(i in 1:length(TFs)){
+  Lineal.regulons <- append(Lineal.regulons, TFs[i])
+  Lineal.regulons <- append(Lineal.regulons, TFs.extended[i])
+}
+
+merged.regulons.all.sub <- merged.regulons.all[rownames(merged.regulons.all) %in% Lineal.regulons,]
+merged.regulons.all.sub <- merged.regulons.all.sub[match(Lineal.regulons, rownames(merged.regulons.all.sub)),] 
+merged.regulons.all.sub[is.na(merged.regulons.all.sub)] <- 0
+rownames(merged.regulons.all.sub) <- Lineal.regulons
+ht <- Heatmap(merged.regulons.all.sub, name="Regulon activity", cluster_rows = F, cluster_columns = F, col = rev(brewer.pal(10, "Spectral")))
+pdf(paste0(outputDir, "/NCC_lineal_TFactivity_heatmap.pdf"), width=10, height=15)
+draw(ht)
+dev.off()
+```
+
+## Figure S1A | Canonical cell type markers
+
+```{r Figure S1A}
+DefaultAssay(D6_all) <- "RNA"
+DefaultAssay(indir_D15_all) <- "RNA"
+DefaultAssay(indir_D22_all) <- "RNA"
+DefaultAssay(indir_D30_all) <- "RNA"
+DefaultAssay(indir_D41_all) <- "RNA"
+all.progenitors <- merge(D6_all, c(indir_D15_all, indir_D22_all, indir_D30_all, indir_D41_all))
+all.progenitors <- NormalizeData(all.progenitors)
+Idents(all.progenitors) <- "Cell.Type"
+cluster_levels <- c("Pre-migratory NCC", "S1 NCC", "S2 NCC", "S3 NCC", "S4 NCC", "S5 NCC", "Mature SCs", "CNS Precursor", "Non-Neural Ectoderm", "Placode", "Mesenchymal")
+all.progenitors$Cell.Type <- factor(x = Idents(all.progenitors), levels = cluster_levels)
+
+#Cell.Type Identifiers
+premigratory.NCC <- c("PAX3", "WNT1", "LMX1A")
+migratory.NCC <- c("SOX10", "FOXD3", "MEF2C", "ETS1", "TFAP2B", "EDNRA", "NGFR", "SNAI2")
+CNSprecursor <- c("PAX6", "SIX3", "FEZF2", "EMX2", "NEUROG2")
+nonnueral.ectoderm <- c("GATA3", "DLX3", "EPCAM", "CDH1", "WNT6")
+NCC <- c("SOX10", "FOXD3", "EDNRB", "ERBB3", "ITGA4")
+mesenchymal <- c("TWIST1", "COL3A1", "PCOLCE", "PDGFRA", "PDGFRB")
+melanoblast <- c("MITF", "SOX10", "KIT", "EDNRB", "SNAI2")
+melanocyte <- c("MITF", "SOX10", "DCT", "TRPM1", "PMEL", "MLANA", "TYRP1", "TYR")
+trigeminal.placode <- c("SIX1", "POU4F1", "ISL1")
+SMP <- c("SOX10", "CAV1", "MITF")
+Schwann.Cell <- c("GFRA1", "GFRA3", "S100B", "CD44", "MBP")
+cell.type.annotations <- unique(c(premigratory.NCC, migratory.NCC, NCC, Schwann.Cell, CNSprecursor, nonnueral.ectoderm, trigeminal.placode, mesenchymal))
+
+DotPlot(all.progenitors, features = cell.type.annotations, assay = "alra", scale = F, group.by = "Cell.Type") + theme(axis.text.x = element_text(angle = 90, vjust = .5, hjust = 1, size = 18), axis.text.y = element_text(size = 18), axis.title.y = element_blank(), axis.title.x = element_blank(), legend.text = element_text(size = 18), title = element_text(size = 18))+ scale_color_gradientn(colours = brewer.pal(10, "Reds"))
+ggsave(paste0(outputDir, "/DotPlot.","Cell.Type.Annotation" ,".pdf"), width = 14, height = 4, dpi = 320, limitsize = FALSE)
+```
+
+## Figure S1B | Stage 1 Monocle3 pseudotime
+
+```{r Figure S1B}
+D6_all.cds <- readRDS(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/D6_all_monocle3.RDS")
+
+plot_cells(D6_all.cds, color_cells_by = "Cell.Type",cell_size = 2, label_branch_points = F, label_roots = T, label_cell_groups = F, label_leaves = T, trajectory_graph_color = "black", trajectory_graph_segment_size = 1.5)+theme_void()+ scale_color_manual(values=D6_celltype_cols)+NoLegend()
+ggsave(paste0(outputDir, "/D6_Cell.Type_monolce3.jpeg"), width = 4, height = 4, dpi = 320)
+```
+
+## Figure S1C | Incoming signaling, CellChat
+
+```{r Figure S1C}
+D6_cellchat <- readRDS(cds, file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/D6_cellchat.rds")
+# Compute the network centrality scores
+D6_cellchat <- netAnalysis_computeCentrality(D6_cellchat, slot.name = "netP") # the slot 'netP' means the inferred intercellular communication network of signaling pathways
+# Visualize the computed centrality scores using heatmap, allowing ready identification of major signaling roles of cell groups
+netAnalysis_signalingRole_heatmap(D6_cellchat, signaling = c("FGF", "BMP", "ncWNT", "WNT"), width = 4, height = 2.5, font.size = 10, color.use = D6_celltype_cols, color.heatmap = "YlOrRd", pattern = "incoming")
+
+ht <- netAnalysis_signalingRole_heatmap(D6_cellchat, signaling = c("FGF", "BMP", "ncWNT", "WNT"), width = 4, height = 2.5, font.size = 10, color.use = D6_celltype_cols, color.heatmap = "YlOrRd", pattern = "incoming")
+pdf("/Users/fattahilab/Desktop/Manuscript Figures/D6_incoming_signaling_heatmap.pdf", width=10, height=15)
+draw(ht)
+dev.off()
+```
+
+## Figure S1D | Neural plate patterning module scores
+
+```{r Figure S1D}
+outputDir <- "/Users/fattahilab/Desktop/Manuscript Figures/"
+GO_gene_sets_human = msigdbr(species = "Homo sapiens", category = "C5")
+GO_gene_sets_human = split(x = GO_gene_sets_human$gene_symbol, f = GO_gene_sets_human$gs_name)
+GO_WNT <- GO_gene_sets_human[str_detect(names(GO_gene_sets_human), "WNT")]
+GO_FGF <- GO_gene_sets_human[str_detect(names(GO_gene_sets_human), "FIBROBLAST")]
+GO_BMP <- GO_gene_sets_human[str_detect(names(GO_gene_sets_human), "BMP")]
+
+neg.regulation.pathways <- c(GO_FGF[c(11)], GO_BMP[c(2)], GO_WNT[c(8,7)])
+
+for(i in 1:length(neg.regulation.pathways)){
+  D6_all <- AddModuleScore(D6_all, features = neg.regulation.pathways[i], assay = "alra", name = names(neg.regulation.pathways)[i])
+}
+regulation.pathways.names <- names(neg.regulation.pathways)
+regulation.pathways.names <- sub("$", "1", regulation.pathways.names)
+DotPlot(D6_all, features = rev(regulation.pathways.names), group.by = "Cell.Type", assay = "alra", scale = FALSE, scale.min = 0) + theme(axis.text.x = element_text(angle = 90, vjust = .5, hjust = 1), axis.title.x = element_blank(), axis.title.y = element_blank(), axis.text.y = element_text(size = 4)) +coord_flip() +scale_color_gradient2(low = "blue", high = "red", mid = "snow", midpoint = 0)
+ggsave(paste0(outputDir, "/DotPlot", "Neg.Regulation.Scores", ".pdf"), width = 7, height = 5, dpi = 320)
+```
+
+## Figures S1H and S4H | Hub marker feature plots
+
+Revision version: four markers on a shared scale for S2-S4 (**S1H**) and D41 on its own
+scale (**S4H**). Supersedes the earlier three-marker chunk, which is not included.
+
+```{r Figures S1H and S4H}
+DefaultAssay(indir_D15_cr) <- "alra"
+DefaultAssay(indir_D22_cr) <- "alra"
+DefaultAssay(indir_D30_cr) <- "alra"
+DefaultAssay(indir_D41_cr) <- "alra"
+
+hub.markers <- c("SOX8", "NR2F1", "ITGA4", "SERPINE2")
+panel.sets  <- c("indir_D15_cr", "indir_D22_cr", "indir_D30_cr")   # shared scale (S1H)
+solo.sets   <- c("indir_D41_cr")                                    # own scale (S4H)
+
+# per-gene max across D15/D22/D30 only
+gene_max <- sapply(hub.markers, function(g) {
+  max(sapply(panel.sets, function(d) max(FetchData(get(d), vars = g)[, 1])))
+})
+gene_max
+
+plot_gene <- function(obj, g, lims, legend = "none") {
+  FeaturePlot(obj, features = g, pt.size = 4, order = TRUE) +
+    scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")), limits = lims) +
+    theme_void() + ggtitle("") + theme(legend.position = legend)
+}
+
+for (g in hub.markers) {
+  # D15/D22/D30 on the shared scale
+  for (d in panel.sets) {
+    p <- plot_gene(get(d), g, c(0, gene_max[g]))
+    ggsave(paste0(outputDir, "/", d, g, ".jpeg"), p, width = 4, height = 4.5, dpi = 320)
+  }
+  ggsave(paste0(outputDir, "/legend.panel.", g, ".jpeg"),
+         plot_gene(get(panel.sets[1]), g, c(0, gene_max[g]), "right"),
+         width = 6.75, height = 4.5, dpi = 320)
+
+  # D41 on its own scale (0 to its own max)
+  for (d in solo.sets) {
+    p <- plot_gene(get(d), g, c(0, NA))
+    ggsave(paste0(outputDir, "/", d, g, ".jpeg"), p, width = 6, height = 4.5, dpi = 320)
+    ggsave(paste0(outputDir, "/legend.", d, ".", g, ".jpeg"),
+           plot_gene(get(d), g, c(0, NA), "right"),
+           width = 6, height = 4.5, dpi = 320)
+  }
+}
+```
+
+## Figure S1I | S4 NCCs projected onto the Kastriti et al. reference
+
+```{r Figure S1I}
+ref_seu <- adameyko.sub
+query_seu <- indir_D30_cr
+
+# --- reference raw counts: genes (rows) x cells (cols), dgCMatrix ----------
+ref_counts <- LayerData(ref_seu, assay = "RNA", layer = "counts")
+
+ref_counts <- as(ref_counts, "CsparseMatrix")
+
+# --- reference cell-type labels ---
+ref_meta <- adameyko.sub@meta.data
+ref_meta$Cell.Types <- as.character(ref_meta$Cell.Types)
+ref_labels <- setNames(ref_meta$Cell.Types, rownames(ref_meta))
+ref_labels <- ref_labels[colnames(ref_counts)]
+
+# --- reference UMAP coordinates ---
+ref_umap <- Embeddings(adameyko.sub, reduction = "umap")  # check Reductions(adameyko.sub) for the exact name
+ref_umap <- ref_umap[colnames(ref_counts), , drop = FALSE]
+
+# Example if you have a Seurat object `query_seu` with a standard RNA assay:
+# query_counts <- GetAssayData(query_seu, assay = "RNA", slot = "counts")
+query_counts <- LayerData(query_seu, assay = "RNA", layer = "counts")
+
+query_counts <- as(query_counts, "CsparseMatrix")
+
+## ---------------------------------------------------------------------------
+## 2. Harmonize gene symbols (SPECIES CHECK -- see notes above)
+## ---------------------------------------------------------------------------
+## The paper's reference uses mouse-style Title Case gene symbols (Sox10, not
+## SOX10). If your query is human, the notebooks handle this crudely by just
+## case-converting human symbols to Title Case and matching directly:
+#
+rownames(query_counts) <- stringr::str_to_title(rownames(query_counts))
+#
+## This only works for genes whose mouse/human orthologs share the same root
+## spelling. If overlap with ref_counts genes ends up small, use a proper
+## ortholog map (biomaRt / a static homology table) instead of this shortcut.
+## If your query IS mouse, skip this step entirely.
+
+common_genes <- intersect(rownames(ref_counts), rownames(query_counts))
+message("Shared genes after harmonization: ", length(common_genes))
+stopifnot(length(common_genes) > 500)  # sanity check -- adjust threshold to taste
+
+ref_counts   <- ref_counts[common_genes, ]
+query_counts <- query_counts[common_genes, ]
+
+## ---------------------------------------------------------------------------
+## 3. Per-dataset pagoda2 preprocessing (mirrors basicP2proc calls in the repo)
+## ---------------------------------------------------------------------------
+p2_ref   <- basicP2proc(ref_counts,   n.cores = 20, n.odgenes = 1e3, nPcs = 100,
+                         get.largevis = FALSE, get.tsne = FALSE, make.geneknn = FALSE)
+p2_query <- basicP2proc(query_counts, n.cores = 20, n.odgenes = 1e3, nPcs = 100,
+                         get.largevis = FALSE, get.tsne = FALSE, make.geneknn = FALSE)
+
+# recompute the query's PCA using the reference's odgene set instead of its own
+p2_query$calculatePcaReduction(nPcs    = 100, odgenes = p2_ref$misc$odgenes, maxit   = 1000)
+
+## ---------------------------------------------------------------------------
+## 4. Build the joint conos graph (same parameters as the paper's notebooks)
+## ---------------------------------------------------------------------------
+panel <- list(ref = p2_ref, query = p2_query)
+
+con <- Conos$new(panel, n.cores = 1)
+con$buildGraph(k = 15, k.self = 5, space = "PCA", ncomps = 30)
+
+graph_conn <- igraph::as_adjacency_matrix(con$graph, attr = "weight")
+members    <- colnames(graph_conn)
+
+## ---------------------------------------------------------------------------
+## 5. Propagate reference labels onto the joint graph (conos label diffusion)
+## ---------------------------------------------------------------------------
+assign_proj <- con$propagateLabels(labels = ref_labels, verbose = FALSE)
+proj_names  <- names(assign_proj$labels)
+
+## ---------------------------------------------------------------------------
+## 6. Subset the graph to query x reference cross-edges only
+## ---------------------------------------------------------------------------
+## conos prefixes cell names with the panel name you gave it above, so filter
+## on "query"/"ref" instead of the "SS2"/tenx pattern used in the notebooks.
+query_members <- members[members %in% colnames(query_counts)]
+ref_members   <- members[members %in% colnames(ref_counts)]
+
+graph_conn_qr <- graph_conn[query_members, ref_members]
+
+## ---------------------------------------------------------------------------
+## 7. Weighted-average projection of reference UMAP onto query cells
+##    (this line is the actual "projection into the dimensionally reduced
+##    space" step in the paper -- reproduced faithfully from the notebook)
+## ---------------------------------------------------------------------------
+ref_umap_ordered <- ref_umap[ref_members, , drop = FALSE]
+
+proj_umap <- t(sapply(seq_len(nrow(graph_conn_qr)), function(i) {
+  w <- graph_conn_qr[i, ]
+  if (sum(w) == 0) return(c(NA_real_, NA_real_))
+  c(sum(w * ref_umap_ordered[, 1]) / sum(w),
+    sum(w * ref_umap_ordered[, 2]) / sum(w))
+}))
+rownames(proj_umap) <- query_members
+colnames(proj_umap) <- c("UMAP_1", "UMAP_2")
+
+## ---------------------------------------------------------------------------
+## 8. Assemble results
+## ---------------------------------------------------------------------------
+query_projected_labels <- setNames(
+  assign_proj$labels[query_members],
+  query_members
+)
+
+results <- data.frame(
+  cell = rownames(proj_umap),
+  UMAP_1 = proj_umap[, "UMAP_1"],
+  UMAP_2 = proj_umap[, "UMAP_2"],
+  projected_assignment = query_projected_labels[rownames(proj_umap)]
+)
+
+# pull in the query's own metadata, keyed on cell barcode
+query_meta <- query_seu@meta.data
+query_meta$cell <- rownames(query_meta)
+
+# sanity check before merging -- every projected cell should have metadata
+stopifnot(all(results$cell %in% query_meta$cell))
+
+results <- merge(results, query_meta, by = "cell", all.x = TRUE, sort = FALSE)
+
+ref_df <- data.frame(UMAP_1 = ref_umap[, 1], UMAP_2 = ref_umap[, 2])
+
+ggplot() +
+  geom_point(data = ref_df, aes(UMAP_1, UMAP_2), color = "grey15", size = 0.4) +
+  geom_point(data = results, aes(UMAP_1, UMAP_2, color = Subtype),
+             size = 2) +
+  theme_void()+scale_color_manual(values = indir_D30_subtype_cols)+
+  labs(title = "Query cells projected into glialfates reference UMAP")+coord_fixed()+theme(plot.background = element_rect(fill = "white", color = NA))
+ggsave(paste0(outputDir, '/S4_projected_on_Kastriti.jpeg'), height = 4,width = 4, dpi = 320)
+
+ggplot(results, aes(x = Subtype, fill =  projected_assignment)) + geom_bar(position = "fill") +theme_test() + scale_fill_manual(values = adameyko.cols)+ theme(axis.title.x = element_text(size = 15), axis.text.x = element_text(angle = 90, vjust = .5, hjust = 1, color = "black"),legend.text = element_text(size = 15), legend.title = element_text(size = 15), axis.text.y.left = element_text(size = 15, colour = "black"), axis.title.y = element_text(size = 15)) + ylab("Proportion") +xlab("")
+ggsave(paste0(outputDir, '/S4_projected_Kastriti_assignments_proportion_barplot.pdf'), height = 4,width = 4, dpi = 320)
+```
+

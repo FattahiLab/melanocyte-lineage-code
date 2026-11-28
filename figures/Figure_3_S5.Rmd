@@ -1,0 +1,916 @@
+---
+title: "Figure 3 and Figure S5 | T1 and T2 melanocytes differ functionally and transcriptionally"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+> Requires objects built by the `pipeline/` notebooks. Run those first in the same
+> session, or load their saved outputs, before running the chunks below.
+
+> **Figure S5J** is produced by `pipeline/14_trajectory_scFates_moscot.Rmd`
+> and plotted in `figures/Figure_S5J.Rmd`.
+
+## Figure 3E | Pigmentation by side scatter
+
+```{r Figure 3E}
+fsc.files <- list.files(path = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/FLOW Data/Mature Melanocytes MITF-SSC-CD44-T1 SM test 06012022/FCS files")
+object.names <- sub('.fcs', '', fsc.files)
+object.names <- sub(' ', '_', object.names)
+for(i in 1:length(fsc.files)){
+  temp <- read.FCS(filename = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/FLOW Data/Mature Melanocytes MITF-SSC-CD44-T1 SM test 06012022/FCS files/", fsc.files[i]))
+  assign(object.names[i], temp)
+}
+SSC.list <- vector(mode = "list", length = 25)
+names(SSC.list) <- object.names
+for(i in 1:length(fsc.files)){
+  temp <- get(object.names[i])
+  raw.data <- as.data.frame(temp@exprs)
+  SSC.list[[i]] <- raw.data$`SSC-A`
+}
+
+SSC.df <- plyr::ldply(SSC.list, rbind)
+SSC.df <- t(SSC.df)
+colnames(SSC.df) <- SSC.df[1,]
+SSC.df <- SSC.df[-1,]
+
+cells.dfs <- sub('$', '.cells.df', object.names)
+for(i in 1:length(object.names)){
+  temp <- get(object.names[i])
+  temp.df <- subset(as.data.frame(temp@exprs), subset = `FSC-A` > 190000 & `SSC-A` > 50000)
+  assign(cells.dfs[i], temp.df)
+}
+
+SSC.list <- vector(mode = "list", length = 25)
+names(SSC.list) <- object.names
+for(i in 1:length(cells.dfs)){
+  temp <- get(cells.dfs[i])
+  SSC.list[[i]] <- temp$`SSC-A`
+}
+
+SSC.df <- plyr::ldply(SSC.list, rbind)
+SSC.df <- t(SSC.df)
+colnames(SSC.df) <- SSC.df[1,]
+SSC.df <- SSC.df[-1,]
+SSC.df <- SSC.df[,-4]
+
+cells.dfs <- cells.dfs[c(1:3, 5:length(cells.dfs))]
+SSC.dfs <- sub('cells', 'SSC', cells.dfs)
+Type <- c("T1", "T1", "T1", "T1", "T1", "T1", "T1", "T1", "T1", "T1", "T1", "T1", "T2",  "T2",  "T2",  "T2",  "T2",  "T2",  "T2",  "T2",  "T2",  "T2",  "T2",  "T2")
+Samples <- c("T1.1", "T1.2", "T1.3", "T1.4", "T1.5", "T1.6", "T1.7", "T1.8", "T1.9", "T1.10", "T1.11", "T1.12", "T2.1", "T2.2", "T2.3", "T2.4", "T2.5", "T2.6", "T2.7", "T2.8", "T2.9", "T2.10", "T2.11", "T2.12")
+
+for(i in 1:length(cells.dfs)){
+  temp <- get(cells.dfs[i])
+  temp.SSC.df <- as.data.frame(temp$`SSC-A`)
+  colnames(temp.SSC.df) <- "SSC"
+  temp.SSC.df$Type <- Type[i]
+  temp.SSC.df$Samples <- Samples[i]
+  assign(SSC.dfs[i], temp.SSC.df)
+}
+
+SSC.df.melt <- Experiment_T1_MITF_CD44_ADAM10_Sample.SSC.df
+for(i in 2:length(SSC.dfs)){
+  temp <- get(SSC.dfs[i])
+  SSC.df.melt <- rbind(SSC.df.melt, temp)
+}
+
+g <- ggplot(SSC.df.melt, aes(SSC, color = Type, fill = Type))+xlim(0,1048574)+scale_color_manual(values=c("#7DB0DDFF", "#E093C3FF"))+scale_fill_manual(values=c("#7DB0DDFF", "#E093C3FF"))+geom_density(data=subset(SSC.df.melt,Samples == 'T1.1'),color = "#A2D1FF", alpha = 0)
+
+p <- ggplot_build(g)
+
+SSC.density.line.df.counts <- as.data.frame(matrix(nrow = 512, ncol = 25))
+SSC.density.line.df.counts[,1] <- p$data[[1]]$x
+colnames(SSC.density.line.df.counts) <- c("SSC", "T1.1", "T1.2", "T1.3", "T1.4", "T1.5", "T1.6", "T1.7", "T1.8", "T1.9", "T1.10", "T1.11", "T1.12", "T2.1", "T2.2", "T2.3", "T2.4", "T2.5", "T2.6", "T2.7", "T2.8", "T2.9", "T2.10", "T2.11", "T2.12")
+SSC.df <- as.data.frame(SSC.df)
+for(i in 1:24){
+  SSC.df[,i] <- as.numeric(SSC.df[,i])
+}
+
+SSc.bin.values <- SSC.density.line.df.counts$SSC
+SSC.density.line.df.counts[1,] <- 0
+for(i in 1:24){
+  for(x in 2:length(SSc.bin.values)){
+    SSC.density.line.df.counts[x,i+1] <- length(subset(SSC.df[,i], subset = SSC.df[,i] > SSc.bin.values[x-1] & SSC.df[,i] < SSc.bin.values[x]))
+  }
+}
+
+SSC.density.line.df.scaled <- as.data.frame(matrix(nrow = 512, ncol = 25))
+SSC.density.line.df.scaled[,1] <- p$data[[1]]$x
+colnames(SSC.density.line.df.scaled) <- c("SSC", "T1.1", "T1.2", "T1.3", "T1.4", "T1.5", "T1.6", "T1.7", "T1.8", "T1.9", "T1.10", "T1.11", "T1.12", "T2.1", "T2.2", "T2.3", "T2.4", "T2.5", "T2.6", "T2.7", "T2.8", "T2.9", "T2.10", "T2.11", "T2.12")
+for(i in 2:length(SSC.density.line.df.counts)){
+  SSC.density.line.df.scaled[,i] <- SSC.density.line.df.counts[,i]/max(SSC.density.line.df.counts[,i])
+}
+
+SSC.density.line.df.scaled$T1.average <- rowMeans(SSC.density.line.df.scaled[,c(2:13)])
+SSC.density.line.df.scaled$T1.SD <- rowSds(as.matrix(SSC.density.line.df.scaled[,c(2:13)]))
+SSC.density.line.df.scaled$T2.average <- rowMeans(SSC.density.line.df.scaled[,c(14:25)])
+SSC.density.line.df.scaled$T2.SD <- rowSds(as.matrix(SSC.density.line.df.scaled[,c(14:25)]))
+
+T1.SSC.density.line.df.scaled <- SSC.density.line.df.scaled[,c(1,26)]
+T1.SSC.density.line.df.scaled$upper <- SSC.density.line.df.scaled$T1.average + SSC.density.line.df.scaled$T1.SD
+T1.SSC.density.line.df.scaled$lower <- SSC.density.line.df.scaled$T1.average - SSC.density.line.df.scaled$T1.SD
+T1.SSC.density.line.df.scaled$Type <- "T1"
+
+T2.SSC.density.line.df.scaled <- SSC.density.line.df.scaled[,c(1,28)]
+T2.SSC.density.line.df.scaled$upper <- SSC.density.line.df.scaled$T2.average + SSC.density.line.df.scaled$T2.SD
+T2.SSC.density.line.df.scaled$lower <- SSC.density.line.df.scaled$T2.average - SSC.density.line.df.scaled$T2.SD
+T2.SSC.density.line.df.scaled$Type <- "T2"
+colnames(T1.SSC.density.line.df.scaled) <- c("SSC", "count", "upper", "lower", "Type")
+colnames(T2.SSC.density.line.df.scaled) <- c("SSC", "count", "upper", "lower", "Type")
+
+SSC.ribbon.plot.scaled.df <- rbind(T1.SSC.density.line.df.scaled, T2.SSC.density.line.df.scaled)
+
+ggplot(SSC.ribbon.plot.scaled.df, aes(SSC, count, color = Type, fill = Type)) +
+  geom_line(size = 1) +
+  geom_ribbon(aes(ymin = lower, ymax = upper), alpha = .3, linetype = .5)+scale_color_manual(values=c("#7DB0DDFF", "#E093C3FF"))+scale_fill_manual(values=c("#7DB0DDFF", "#E093C3FF"))+ylab("Normalized Counts")+theme_classic()
+ggsave(paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/FLOW Data/Mature Melanocytes MITF-SSC-CD44-T1 SM test 06012022", "/SSC.histogram.pdf"), width = 6, height = 4, dpi = 320)
+
+options(contrasts = c("contr.sum","contr.poly"))
+model<-lmer(SSC ~ Type + (1|Samples:Type), data = SSC.df.melt, REML = TRUE)
+summary(model)
+anova(model)
+```
+
+## Figure 3I | Merged T1/T2 melanocyte UMAP
+
+```{r Figure 3I}
+DimPlot(mature.melanocytes, reduction = "umap", group.by = "Cell.Type", cols = c(dir_D30_celltype_cols, indir_D59_celltype_cols), pt.size = 1) + theme(legend.text = element_text(size = 20), title = element_blank())+theme_void()
+ggsave(paste0(outputDir, "/UMAP","mature.melanocytes" ,".jpeg"), width = 7, height = 4, dpi = 320, limitsize = FALSE)
+```
+
+## Figure 3J | Thematic GSEA of T1 vs T2 DEGs
+
+```{r Figure 3J}
+pathway_dictionary_human <- read.csv("/sadra/fattahilab/ryan/Data/Myelination/Computational/GeneSets/GO_Pathway_Exploration/pathways_theme_dictionary_human.csv", row.names = 1)
+genes_per_pathway <- pathway_dictionary_human[,c("gene_symbol", "pathway")]
+pathway_dictionary_human <- pathway_dictionary_human[-which(duplicated(pathway_dictionary_human$pathway)),c("pathway", "category", "broad_category", "stress_related")]
+
+pathway_list <- genes_per_pathway %>%
+  dplyr::group_by(pathway) %>%
+  dplyr::summarise(genes = list(gene_symbol), .groups = "drop") %>%
+  tibble::deframe()
+
+load(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/mature.melanocytes.RData")
+DefaultAssay(mature.melanocytes) <- "RNA"
+Idents(mature.melanocytes) <- "Cell.Type"
+mat.mel.DE.alra <- FindMarkers(mature.melanocytes, ident.1 = "T2 Melanocyte", ident.2 = "T1 Melanocyte", min.pct = .25)
+
+stats <- mat.mel.DE.alra$avg_log2FC
+names(stats) <- rownames(mat.mel.DE.alra)
+stats <- stats[order(stats, decreasing = T)]
+
+set.seed(42)
+gsea_res <- fgsea::fgseaMultilevel(
+  pathways   = pathway_list,
+  stats      = stats,
+  minSize    = 5,        # excludes pathways with less than "n" gene
+  maxSize    = Inf,      # excludes pathways with more than "n" gene
+  eps        = 0,        # allows p-values down to ~1e-10; set to 1e-50 if you want even lower
+  nPermSimple = 1000     # number of simple permutations for preliminary p-value estimation
+)
+
+full_res <- run_full_theme_analysis(
+  gsea_res      = gsea_res,
+  dict          = pathway_dictionary_human,
+  grouping      = "both",
+  sig_only      = FALSE,
+  sig_cutoff    = 0.25,
+  nperm         = 10000,
+  min_size      = 3,
+  top_n         = 20,
+  run_nes_gsea_ = TRUE   # set FALSE to skip the slow fgsea step
+)
+
+category_summary <- concat_res(full_res)
+category_summary$category[which(category_summary$gsea_NES < 0 & category_summary$gsea_pval < 0.05)]
+T2.categories <- c("RNA modification and epitranscriptomics", "RNA splicing", "glial development and regulation", "prostaglandin signaling", "integrin signaling and adhesion", "cell-substrate junction and focal adhesion organization", "chemokine production")
+T1.categories <- c("axon and neuron projection extension", "axon guidance and pathfinding", "neurotrophic signaling", "cadherin and cell adhesion molecule-mediated adhesion", "extracellular matrix assembly and remodeling", "ectoderm and epithelial development", "cell-cell junction assembly and organization")
+
+category_summary_sub <- category_summary[which(category_summary$category %in% c(T1.categories, T2.categories)),]
+category_summary_sub$category <- factor(category_summary_sub$category, levels = category_summary_sub$category[order(category_summary_sub$gsea_NES, decreasing = F)])
+
+cat_lengths <- table(pathway_dictionary_human$category)
+cat_lengths <- as.data.frame(cat_lengths[which(names(cat_lengths) %in% c(T1.categories, T2.categories))])
+colnames(cat_lengths)[1] <- "category"
+category_summary_sub <- merge(category_summary_sub, cat_lengths, by = "category")
+category_summary_sub$perc <- round(category_summary_sub$gsea_n_pathways/category_summary_sub$Freq*100, 2)
+
+ggplot(category_summary_sub, aes(x = gsea_NES, y = category, size = perc, colour = -log(gsea_pval)))+geom_point()+theme_linedraw()+scale_radius(limits = c(0, 100))+scale_colour_gradientn(
+  colours = hcl.colors(100, palette = "Temps", rev = F),
+  limits = c(0, round(max(-log(category_summary_sub$gsea_pval)))),
+  values = scales::rescale(c(0, -log(0.05), max(-log(category_summary_sub$gsea_pval)))),
+  breaks = c(0, round(-log(0.05)), round(max(-log(category_summary_sub$gsea_pval))))
+)
+
+ggsave(filename = '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Melanocyte_DEG_GSEA_Dotplot.pdf', height = 4.5, width = 7, dpi = 600)
+```
+
+## Figures 3L and 3M | Lineage-specific regulon PCA and network
+
+```{r Figures 3L and 3M}
+library(msigdbr)
+library(Seurat)
+library(reshape2)
+library(abind)
+library(ComplexHeatmap)
+library(circlize)
+library(Matrix)
+library(proxy)
+library(GENIE3)
+library(lsa)
+library(ggplot2)
+
+scenic_regulons <- readRDS('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Alireza_Regulon_Analysis/Whole_Dataset_SCENIC/int/2.5_regulonTargetsInfo.Rds')
+indv_data <- c("indir_D15_cr", "indir_D22_cr", "indir_D30_cr", "indir_D41_cr", "T1 D30 all", "T2 D59 all")
+for(dataset in indv_data){
+  temp <- readRDS(paste0('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/SCENIC/SCENIC Datasets/', dataset, '/int/2.5_regulonTargetsInfo.Rds'))
+  scenic_regulons <- rbind(scenic_regulons, temp)
+}
+regulon_list_all <- split(scenic_regulons$gene, scenic_regulons$TF)
+regulon_list_all <- lapply(regulon_list_all, unique)
+
+generate_tf_target_array <- function(full.dataset, regulon_list, group.by = "Lineage_Res1",
+                                     method = c("cor", "lm", "GENIE3"), return_type = c("binary", "score"), 
+                                     pct.exp.threshold = 25, cor.cutoff = 0.3, slope.cutoff = 0.1, 
+                                     r2.cutoff = 0.02, p.cutoff = 0.05, genie3.weight.cutoff = 0.001, nCores = 4) {
+  require(Seurat)
+
+  method <- match.arg(method)
+  return_type <- match.arg(return_type)
+
+  DefaultAssay(full.dataset) <- "alra"
+  populations <- unique(full.dataset[[group.by]][,1])
+  TFs <- names(regulon_list)
+
+  TF_plot <- DotPlot(full.dataset, features = TFs, group.by = group.by, assay = "alra")$data
+  TF_plot <- TF_plot[TF_plot$pct.exp >= pct.exp.threshold,]
+
+  Populations_TFs_List <- setNames(vector("list", length(populations)), populations)
+  for (pop in populations) {
+    Populations_TFs_List[[pop]] <- as.character(TF_plot$features.plot[TF_plot$id == pop])
+  }
+
+  results_list <- list()
+  pb <- txtProgressBar(min = 0, max = length(populations), style = 3)
+
+  for (i in seq_along(populations)) {
+    setTxtProgressBar(pb, i)
+    suppressWarnings({
+      pop <- populations[i]
+      temp_seu <- full.dataset[, full.dataset[[group.by]][,1] == pop]
+      pop_TFs <- Populations_TFs_List[[pop]]
+      DefaultAssay(temp_seu) <- "alra"
+      lin_result <- list()
+
+      if (method == "GENIE3") {
+          require(GENIE3)
+        allTFtargets <- unique(as.character(unlist(regulon_list[names(regulon_list) %in% pop_TFs], use.names = FALSE)))
+        temp_plot <- DotPlot(temp_seu, features = allTFtargets, group.by = group.by, assay = "alra")$data
+        expr_targets <- as.character(temp_plot$features.plot[temp_plot$pct.exp >= pct.exp.threshold])
+
+        filtered_regulon_list <- regulon_list[names(regulon_list) %in% pop_TFs]
+        filtered_regulon_list <- lapply(filtered_regulon_list, function(targets) {
+          targets[targets %in% expr_targets]
+        })
+
+        target_to_TFs <- list()
+        for (tf in names(filtered_regulon_list)) {
+          targets <- filtered_regulon_list[[tf]]
+          for (tg in targets) {
+            target_to_TFs[[tg]] <- c(target_to_TFs[[tg]], tf)
+          }
+        }
+
+        expr_mat <- as.matrix(temp_seu@assays$alra@data[rownames(temp_seu@assays$alra@data) %in% c(pop_TFs, expr_targets), ])
+        set.seed(123)
+        weight_matrix <- GENIE3(expr_mat, regulators = target_to_TFs, targets = expr_targets, nCores = nCores)
+
+        for (target in rownames(weight_matrix)) {
+          for (tf in colnames(weight_matrix)) {
+            weight <- weight_matrix[target, tf]
+            if (!is.na(weight) && weight > 0) {
+              if (return_type == "binary" && weight >= genie3.weight.cutoff) {
+                if (is.null(lin_result[[tf]])) lin_result[[tf]] <- c()
+                lin_result[[tf]][target] <- 1
+              } else if (return_type == "score") {
+                if (is.null(lin_result[[tf]])) lin_result[[tf]] <- c()
+                lin_result[[tf]][target] <- weight
+              }
+            }
+          }
+        }
+      } else {
+        for (tf in pop_TFs) {
+          allTFtargets <- regulon_list[[tf]]
+          temp_plot <- DotPlot(temp_seu, features = allTFtargets, group.by = group.by, assay = "alra")$data
+          expr_targets <- as.character(temp_plot$features.plot[temp_plot$pct.exp >= pct.exp.threshold])
+          if (length(expr_targets) <= 1) next
+          expr_mat <- as.matrix(temp_seu@assays$alra@data[rownames(temp_seu@assays$alra@data) %in% c(tf, expr_targets), ])
+          tf_scores <- c()
+
+          for (target in expr_targets) {
+            suppressWarnings({
+              if (method == "cor") {
+                cor_val <- cor(expr_mat[tf, ], expr_mat[target, ], method = "spearman")
+                p_val <- cor.test(expr_mat[tf, ], expr_mat[target, ])$p.value
+                if (!is.na(cor_val) && abs(cor_val) > cor.cutoff && p_val < p.cutoff) {
+                  tf_scores[target] <- if (return_type == "binary") 1 else cor_val
+                }
+              } else if (method == "lm") {
+                model <- lm(expr_mat[target, ] ~ expr_mat[tf, ])
+                s <- summary(model)
+                slope <- coef(s)[2, "Estimate"]
+                p_val <- coef(s)[2, "Pr(>|t|)"]
+                r_squared <- s$r.squared
+                if (!is.na(slope) && abs(slope) > slope.cutoff && r_squared > r2.cutoff && p_val < p.cutoff) {
+                  score <- if (return_type == "binary") 1 else sign(slope) * r_squared
+                  tf_scores[target] <- score
+                }
+              }
+            })
+          }
+          if (length(tf_scores) > 0) lin_result[[tf]] <- tf_scores
+        }
+      }
+      results_list[[pop]] <- lin_result
+    })
+  }
+  close(pb)
+
+  all_TFs <- unique(unlist(lapply(results_list, names)))
+  all_targets <- unique(unlist(lapply(results_list, function(x) unlist(lapply(x, names)))))
+  base_value <- ifelse(return_type == "binary", 0, NA)
+  tf_target_array <- array(base_value, dim = c(length(populations), length(all_TFs), length(all_targets)),
+                           dimnames = list(Lineage = populations, TF = all_TFs, Target = all_targets))
+
+  for (lin in populations) {
+    for (tf in names(results_list[[lin]])) {
+      tf_data <- results_list[[lin]][[tf]]
+      valid_targets <- intersect(names(tf_data), all_targets)
+      tf_target_array[lin, tf, valid_targets] <- tf_data[valid_targets]
+    }
+  }
+
+  return(tf_target_array)
+}
+
+binarize_tf_target_array <- function(score_array, method = c("cor", "lm", "GENIE3"),
+                                     cor.cutoff = 0.3, slope.cutoff = 0.1,
+                                     r2.cutoff = 0.02, p.cutoff = 0.05,
+                                     genie3.cutoff = 0.001) {
+  method <- match.arg(method)
+  
+  binary_array <- array(0, dim = dim(score_array),
+                        dimnames = dimnames(score_array))
+  
+  for (lin in dimnames(score_array)[[1]]) {
+    for (tf in dimnames(score_array)[[2]]) {
+      for (target in dimnames(score_array)[[3]]) {
+        val <- score_array[lin, tf, target]
+        if (is.na(val)) next
+        
+        if (method == "cor") {
+          if (abs(val) > cor.cutoff) {
+            binary_array[lin, tf, target] <- 1
+          }
+          
+        } else if (method == "lm") {
+          # In this case, val = signed R²
+          if (abs(val) > r2.cutoff) {
+            binary_array[lin, tf, target] <- 1
+          }
+          
+        } else if (method == "GENIE3") {
+          if (val >= genie3.cutoff) {
+            binary_array[lin, tf, target] <- 1
+          }
+        }
+      }
+    }
+  }
+  
+  return(binary_array)
+}
+
+reconstruct_results_list <- function(array, tf_by_population, threshold = 0.1, abs_value = TRUE) {
+  reconstructed <- list()
+  
+  lineages <- dimnames(array)[["Lineage"]]
+  all_tfs   <- dimnames(array)[["TF"]]
+  all_tgts  <- dimnames(array)[["Target"]]
+  
+  pb <- txtProgressBar(min = 0, max = length(lineages), style = 3)
+
+  for (i in seq_along(lineages)) {
+    setTxtProgressBar(pb, i)
+    lineage <- lineages[i]
+    expressed_tfs <- tf_by_population[[lineage]]
+    
+    lineage_result <- list()
+    
+    for (tf in expressed_tfs) {
+      if (!(tf %in% all_tfs)) next  # TF not present in array
+      
+      vals <- array[lineage, tf, ]
+      
+      # Remove NAs and apply threshold
+      vals <- vals[!is.na(vals)]
+      if (abs_value) {
+        vals <- vals[abs(vals) > threshold]
+      } else {
+        vals <- vals[vals > threshold]
+      }
+      
+      if (length(vals) > 0) {
+        lineage_result[[tf]] <- vals
+      }
+    }
+    
+    if (length(lineage_result) > 0) {
+      reconstructed[[lineage]] <- lineage_result
+    }
+  }
+
+  close(pb)
+  return(reconstructed)
+}
+
+reconstruct_binary_results_list <- function(array, tf_by_population) {
+  reconstructed <- list()
+  
+  lineages <- dimnames(array)[["Lineage"]]
+  all_tfs  <- dimnames(array)[["TF"]]
+  all_tgts <- dimnames(array)[["Target"]]
+  
+  pb <- txtProgressBar(min = 0, max = length(lineages), style = 3)
+  
+  for (i in seq_along(lineages)) {
+    setTxtProgressBar(pb, i)
+    lineage <- lineages[i]
+    expressed_tfs <- tf_by_population[[lineage]]
+    
+    lineage_result <- list()
+    
+    for (tf in expressed_tfs) {
+      if (!(tf %in% all_tfs)) next
+      
+      tf_vals <- array[lineage, tf, ]
+      tf_vals <- tf_vals[!is.na(tf_vals) & tf_vals == 1]
+      
+      if (length(tf_vals) > 0) {
+        lineage_result[[tf]] <- names(tf_vals)
+      }
+    }
+    
+    if (length(lineage_result) > 0) {
+      reconstructed[[lineage]] <- lineage_result
+    }
+  }
+
+  close(pb)
+  return(reconstructed)
+}
+
+scenic_regulons <- readRDS('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Alireza_Regulon_Analysis/Whole_Dataset_SCENIC/int/2.5_regulonTargetsInfo.Rds')
+indv_data <- c("indir_D15_cr", "indir_D22_cr", "indir_D30_cr", "indir_D41_cr", "T1 D30 all", "T2 D59 all")
+for(dataset in indv_data){
+  temp <- readRDS(paste0('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/SCENIC/SCENIC Datasets/', dataset, '/int/2.5_regulonTargetsInfo.Rds'))
+  scenic_regulons <- rbind(scenic_regulons, temp)
+}
+regulon_list <- split(scenic_regulons$gene, scenic_regulons$TF)
+regulon_list <- lapply(regulon_list, unique)
+
+
+array <- generate_tf_target_array(full.dataset, regulon_list, group.by = "Lineage_Res1",
+                                  method = "GENIE3", return_type = c("score"), 
+                                  pct.exp.threshold = 25, cor.cutoff = 0.3, slope.cutoff = 0.1, 
+                                  r2.cutoff = 0.02, p.cutoff = 0.05, genie3.weight.cutoff = 0.001, nCores = 4)
+binary_array <- binarize_tf_target_array(array, method = method,
+                                         cor.cutoff = 0.3, slope.cutoff = 0.1,
+                                         r2.cutoff = 0.02, p.cutoff = 0.05,
+                                         genie3.cutoff = 0.001)
+saveRDS(array, file = paste0('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/Regulon_Analysis/improved/full_indv_dataset_regulons/', "GENIE3", "_", "Lineage_Res1", "_score_array.rds"))
+saveRDS(binary_array, file = paste0('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/Regulon_Analysis/improved/full_indv_dataset_regulons/', "GENIE3", "_", "Lineage_Res1", "_binary_array.rds"))
+
+regulon_group = "full_indv_dataset_regulons"
+group.by = "Lineage_Res1"
+method = "GENIE3"
+datatype = "score"
+
+plot_title <- paste(group.by, datatype, method, regulon_group, sep = "-")
+###Binary arrays
+#load array
+array <- readRDS(file = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/Regulon_Analysis/improved/", regulon_group, "/", method, "_", group.by, "_", datatype, "_array.rds"))
+array <- readRDS(file = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/Regulon_Analysis/improved/", "full_indv_dataset_regulons", "/", "GENIE3", "_", "Lineage_Res1", "_", "score", "_array.rds"))
+#get populations
+#based on lineage res, generate TFs per lineage list
+DefaultAssay(full.dataset) <- "alra"
+populations <- unique(full.dataset[[group.by]][,1])
+
+TFs <- names(regulon_list)
+
+TF_plot <- DotPlot(full.dataset, features = TFs, group.by = group.by, assay = "alra")$data
+TF_plot <- TF_plot[TF_plot$pct.exp >= 25,]
+
+Populations_TFs_List <- setNames(vector("list", length(populations)), populations)
+for (pop in populations) {
+  Populations_TFs_List[[pop]] <- as.character(TF_plot$features.plot[TF_plot$id == pop])
+}
+#for each lineage comparison, remove TFs that were not shared between both populations
+cor_mat <- matrix(NA, nrow = length(populations), ncol = length(populations),
+                  dimnames = list(populations, populations))
+cosine_mat <- matrix(NA, nrow = length(populations), ncol = length(populations),
+                     dimnames = list(populations, populations))
+lod_mat <- matrix(NA, nrow = length(populations), ncol = length(populations),
+                  dimnames = list(populations, populations))
+
+for (i in seq_along(populations)) {
+  for (j in seq_along(populations)) {
+    shared_tfs <- intersect(Populations_TFs_List[[i]], Populations_TFs_List[[j]])
+    
+    pop1_mat <- array[i,,]
+    pop2_mat <- array[j,,]
+    pop1_mat <- pop1_mat[,which(colnames(pop1_mat) %in% shared_tfs)]
+    pop1_mat[is.na(pop1_mat)] <- 0
+    pop2_mat <- pop2_mat[,which(colnames(pop2_mat) %in% shared_tfs)]
+    pop2_mat[is.na(pop2_mat)] <- 0
+    pop1_vec <- as.vector(pop1_mat)
+    pop2_vec <- as.vector(pop2_mat)
+    keep_idx <- !(pop1_vec == 0 & pop2_vec == 0)
+    pop1_vec <- pop1_vec[keep_idx]
+    pop2_vec <- pop2_vec[keep_idx]
+    cosine_mat[i,j] <- cosine(pop1_vec, pop2_vec)
+    cor_mat[i,j] <- cor(pop1_vec, pop2_vec)
+    
+    # Combine data
+    combined <- c(pop1_vec, pop2_vec)
+    group <- rep(c("pop1", "pop2"), each = length(pop1_vec))
+    
+    # Null model: one mean for all
+    null_model <- lm(combined ~ 1)
+    logLik_null <- logLik(null_model)
+    
+    # Alternative model: different means per group
+    alt_model <- lm(combined ~ group)
+    logLik_alt <- logLik(alt_model)
+    
+    # LOD score
+    lod_mat[i,j] <- as.numeric((logLik_alt - logLik_null) / log(10))  # Convert from ln to log10
+  }
+}
+
+cor_mat[!lower.tri(cor_mat)] <- NA
+cosine_mat[!lower.tri(cosine_mat)] <- NA
+lod_mat[!lower.tri(lod_mat)] <- NA
+
+#compute PCA from vectorized arrays for each population (only based on TFs shared between all lineages? or just remove any TFs that were unique to a single lineage)
+lineages <- dimnames(array)[[1]]
+tfs <- dimnames(array)[[2]]
+targets <- dimnames(array)[[3]]
+
+flattened_matrix <- matrix(NA, nrow = length(lineages), 
+                           ncol = length(tfs) * length(targets),
+                           dimnames = list(lineages, paste0(rep(tfs, each = length(targets)), "_", targets)))
+
+for (i in seq_along(lineages)) {
+  mat <- array[lineages[i], , ]
+  vec <- as.vector(mat)
+  vec[is.na(vec)] <- 0  # or use imputation, e.g., mean(vec, na.rm = TRUE)
+  flattened_matrix[i, ] <- vec
+}
+pca_result <- prcomp(flattened_matrix, scale. = F)
+# First 2 principal components (for plotting)
+pc_coords <- pca_result$x[, 1:2]
+
+# Plot
+df <- as.data.frame(pc_coords)
+df$Lineage <- rownames(df)
+
+cor_ht <- Heatmap(cor_mat, cluster_rows = F, cluster_columns = F, col = colorRamp2(breaks = c(min(cor_mat, na.rm = T),max(cor_mat, na.rm = T)), hcl_palette = "Spectral", reverse = T), na_col = "white", column_title = plot_title, name = "cor")
+cos_ht <- Heatmap(cosine_mat, cluster_rows = F, cluster_columns = F, col = colorRamp2(breaks = c(min(cosine_mat, na.rm = T),max(cosine_mat, na.rm = T)), hcl_palette = "Spectral", reverse = T), na_col = "white", column_title = plot_title, name = "cos")
+lod_ht <- Heatmap(lod_mat, cluster_rows = F, cluster_columns = F, col = colorRamp2(breaks = c(min(lod_mat, na.rm = T),max(lod_mat, na.rm = T)), hcl_palette = "Spectral", reverse = F), na_col = "white", column_title = plot_title, name = "lod")
+
+pca_plot <- ggplot(df, aes(x = PC1, y = PC2, color = Lineage, label = Lineage)) +
+  geom_point(size = 4) +
+  geom_text(nudge_y = 2) +
+  theme_test() +
+  labs(title = plot_title)+geom_hline(yintercept = 0, linetype = "dashed", color = "grey25")+geom_vline(xintercept = 0, linetype = "dashed", color = "grey25")+coord_fixed()
+
+draw(cor_ht)
+draw(cos_ht)
+draw(lod_ht)
+plot(pca_plot)
+
+df$Lineage <- factor(df$Lineage, levels = c("Uncommitted", "Glia Lineage", "T1 Lineage", "T2 Lineage"))
+ggplot(df, aes(x = PC1, y = PC2, color = Lineage, label = Lineage)) +
+  geom_point(size = 4) +
+  geom_text(nudge_y = 2) +
+  theme_test()+geom_hline(yintercept = 0, linetype = "dashed", color = "grey25")+geom_vline(xintercept = 0, linetype = "dashed", color = "grey25")+coord_fixed()+
+  lims(x = c(-15,15), y = c(-15,15))+scale_color_manual(values = c("#33B08DFF", "#DF6974FF", "#7DB0DDFF", "#E093C3FF"))
+ggsave(filename = '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Regulon_Analysis_PCA.pdf', height = 5, width = 5.5, dpi = 600)
+
+cosine_df <- melt(cosine_mat)
+lod_df <- melt(lod_mat)
+colnames(cosine_df) <- c("Lin1", "Lin2", "Cosine")
+cosine_df$LOD <- lod_df$value
+cosine_df <- cosine_df[complete.cases(cosine_df),]
+
+library(igraph)
+library(ggraph)
+library(tidyverse)
+cosine_df <- cosine_df %>%
+  mutate(Lin1 = as.character(Lin1),
+         Lin2 = as.character(Lin2))
+
+cosine_df <- cosine_df %>%
+  mutate(LOD_capped = pmin(LOD, 6))
+
+graph_cosine <- graph_from_data_frame(cosine_df, directed = FALSE)
+
+
+ggraph(graph_cosine, layout = "auto") +  # "fr" = force-directed layout
+  geom_edge_link(aes(width = Cosine), show.legend = TRUE, color = "black") +
+ geom_node_point(aes(color = name), size = 6) +
+  geom_node_text(aes(label = name), repel = TRUE) +
+  scale_color_manual(values = c("#DF6974FF", "#7DB0DDFF", "#E093C3FF", "#33B08DFF")) +
+  scale_edge_width(range = c(0.5, 4)) +
+  theme_void()
+ggsave(filename = '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Regulon_Analysis_cos_matrix.pdf', height = 3, width = 3, dpi = 600)
+
+ggraph(graph_cosine, layout = "auto") +
+  geom_edge_link(aes(width = LOD), show.legend = TRUE, color = "black") +
+  geom_node_point(aes(color = name), size = 6) +
+  geom_node_text(aes(label = name), repel = TRUE) +
+  scale_color_manual(values = c("#DF6974FF", "#7DB0DDFF", "#E093C3FF", "#33B08DFF")) +
+  scale_edge_width(range = c(0.5, 4)) +
+  theme_void()
+ggsave(filename = '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Regulon_Analysis_lod_matrix.pdf', height = 3, width = 3, dpi = 600)
+```
+
+## Figure S5D | Individually analyzed T1 and T2 UMAPs
+
+Labelled `Figure S3D` in the source; distinct from the primed-S2 chunk of the same name.
+
+```{r Figure S5D}
+datasets <- c("indir_D59_all", "dir_D30_all")
+color.palettes <- c("indir_D59_celltype_cols", "dir_D30_celltype_cols")
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  cols <- get(color.palettes[i])
+  DimPlot(seur_obj, reduction = "umap", group.by = "Cell.Type", pt.size = 2, cols = cols) + theme_void() +theme(legend.position = "none")+ggtitle("")
+  ggsave(paste0(outputDir, "/UMAP.", datasets[i], ".Cell.Type.jpeg"), width = 4, height = 4, dpi = 320)
+}
+```
+
+## Figure S5E | Average expression scatter, T1 vs T2
+
+```{r Figure S5E}
+Idents(mature.melanocytes) <- "Cell.Type"
+DefaultAssay(mature.melanocytes) <- "RNA"
+mature.melanocytes.avg.expr <- as.data.frame(log1p(AverageExpression(mature.melanocytes, verbose = FALSE)$RNA))
+colnames(mature.melanocytes.avg.expr) <- c("T1.Melanocyte", "T2.Melanocyte")
+mat.mel.DE <- FindAllMarkers(mature.melanocytes, only.pos = TRUE)
+T1.enriched <- mat.mel.DE$gene[mat.mel.DE$cluster == "T1 Melanocyte" & mat.mel.DE$p_val_adj < 0.05]
+T2.enriched <- mat.mel.DE$gene[mat.mel.DE$cluster == "T2 Melanocyte" & mat.mel.DE$p_val_adj < 0.05]
+mature.melanocytes.avg.expr$Sig.DE <- NA
+mature.melanocytes.avg.expr$Sig.DE[which(rownames(mature.melanocytes.avg.expr) %in% T1.enriched)] <- "T1 Enriched"
+mature.melanocytes.avg.expr$Sig.DE[which(rownames(mature.melanocytes.avg.expr) %in% T2.enriched)] <- "T2 Enriched"
+mature.melanocytes.avg.expr$Sig.DE[is.na(mature.melanocytes.avg.expr$Sig.DE)] <- "Neither"
+ggplot(mature.melanocytes.avg.expr, aes(x= T1.Melanocyte, y = T2.Melanocyte)) + geom_point(aes(size = Sig.DE, shape = Sig.DE, colour = factor(Sig.DE, levels = c("T1 Enriched", "T2 Enriched", "Neither"))))+ scale_shape_manual(values=c(1, 19, 19))+scale_size_manual(values=c(1,2,2)) + theme_minimal() + labs(x = "T1 Melanocyte Avg. Expression", y = "T2 Melanocyte Avg. Expression") +theme(legend.position = "none") + scale_colour_manual(values=c(indir_D59_celltype_cols, dir_D30_celltype_cols, "#000000"))+theme_cowplot()+NoLegend()
+ggsave(paste0(outputDir, "/ScatterPLot","mature.melanocytes.DE.Genes" ,".jpeg"), width = 4, height = 4, dpi = 320, limitsize = FALSE)
+```
+
+## Figures S5F-H | TF, ligand and receptor violin plots
+
+```{r Figures S5F-H}
+GeneLists <- read.csv(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/Gene Lists.csv", na.strings = "")
+LOI <- GeneLists[,c(1,9:11)]
+source("/Users/fattahilab/Documents/Single Cell Database Repository/SynologyDrive/Useful R Things/Functions/Ryans_Functions.R")
+melanocyte.Spec.genes <- filter.gene.df.for.markers(mature.melanocytes, LOI, group.by = "Cell.Type", assay = "alra")
+
+VlnPlot(mature.melanocytes, melanocyte.Spec.genes$TFs.Full.List, stack = T, flip = T, fill.by = "ident", cols = c("#7DB0DDFF", "#E093C3FF")) + NoLegend() + ggtitle("Transcription Factors")+theme(axis.text.y = element_text(size = 9),strip.text  = element_text(size = 20, face = "plain", hjust = 0), axis.text.x = element_text(size = 15, angle = 0, hjust = .5), axis.title.x = element_blank())
+ggsave(paste0(outputDir, "/VlnStack.","mature.melanocytes.TFs" ,".pdf"), width = 3, height = 10, dpi = 320, limitsize = FALSE)
+VlnPlot(mature.melanocytes, melanocyte.Spec.genes$Secreted.Ligands.Full.List, stack = T, flip = T, fill.by = "ident", cols = c("#7DB0DDFF", "#E093C3FF")) + NoLegend() + ggtitle("Ligands")+theme(axis.text.y = element_text(size = 9),strip.text  = element_text(size = 20, face = "plain", hjust = 0), axis.text.x = element_text(size = 15, angle = 0, hjust = .5), axis.title.x = element_blank())
+ggsave(paste0(outputDir, "/VlnStack.","mature.melanocytes.secreted" ,".pdf"), width = 3, height = 3, dpi = 320, limitsize = FALSE)
+VlnPlot(mature.melanocytes, melanocyte.Spec.genes$Receptors.Full.List, stack = T, flip = T, fill.by = "ident", cols = c("#7DB0DDFF", "#E093C3FF")) + NoLegend() + ggtitle("Receptors")+theme(axis.text.y = element_text(size = 9),strip.text  = element_text(size = 20, face = "plain", hjust = 0), axis.text.x = element_text(size = 15, angle = 0, hjust = .5), axis.title.x = element_blank())
+ggsave(paste0(outputDir, "/VlnStack.","mature.melanocytes.receptors" ,".pdf"), width = 3, height = 5.5, dpi = 320, limitsize = FALSE)
+
+VlnPlot(mature.melanocytes, rev(c("MITF", "TYR", "DCT", "TYRP1", "PMEL", "MLANA")), assay = "alra", stack = T, flip = T, fill.by = "ident", cols = c("#7DB0DDFF", "#E093C3FF")) + NoLegend() + ggtitle("Receptors")+theme(axis.text.y = element_text(size = 9),strip.text  = element_text(size = 20, face = "plain", hjust = 0), axis.text.x = element_text(size = 15, angle = 0, hjust = .5), axis.title.x = element_blank())
+ggsave(paste0(outputDir, "/VlnStack.","Melanocyte_core" ,".pdf"), width = 3, height = 3, dpi = 320, limitsize = FALSE)
+```
+
+## Figure S5K | Surface marker screen scatter
+
+```{r Figure S5K}
+library(dplyr)
+library(tidyr)
+
+master.intensity.df <- read.csv("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/master.intensity.df_reanalyzed.csv", row.names = 1)
+master.intensity.df$Well <- sub("(\\w)0(\\d)", "\\1\\2", master.intensity.df$Well)
+master.intensity.df$Plate_well <- paste(master.intensity.df$Plate, master.intensity.df$Well, sep = "_")
+plate_map <- read.csv(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Surface Marker Screen/Surface_Marker_Library_Plates_Layouts.csv")
+plate_map$Plate_well <- paste(plate_map$Plate, plate_map$Well, sep = "_")
+
+
+master.intensity.df$SM <- NA
+plate_wells <- unique(master.intensity.df$Plate_well)
+for(pair in plate_wells){
+  master.intensity.df$SM[which(master.intensity.df$Plate_well == pair)] <- plate_map$Description[which(plate_map$Plate_well == pair)]
+}
+
+diff_df <- master.intensity.df %>%
+  group_by(SM, MelType) %>%
+  summarise(mean_intensity = mean(Avg.Intensity), .groups = "drop") %>%
+  pivot_wider(names_from = MelType, values_from = mean_intensity) %>%
+  mutate(logFC = log(T2/T1)) %>%
+  dplyr::select(SM, logFC)
+
+avg <- mean(diff_df$logFC)
+sd <- sd(diff_df$logFC)
+
+diff_df$Label <- ""
+diff_df$Color <- "None"
+diff_df$Label[which(diff_df$logFC > avg+(1.5*sd))] <- diff_df$SM[which(diff_df$logFC > avg+(1.5*sd))]
+diff_df$Label[which(diff_df$Label == "CD184 (CXCR4)")] <- "CD184"
+diff_df$Label[which(diff_df$Label == "CD81 (TAPA-1)")] <- "CD81"
+diff_df$Color[which(diff_df$logFC > avg+(1.5*sd))] <- "T2"
+diff_df$SC_marker <- "No"
+diff_df$SC_marker[c(81,65,70,20,21,68,86,29)] <- "Yes"
+diff_df$logFC_scaled <- scale(diff_df$logFC)
+
+ggplot(diff_df, aes(x = SM, y = logFC, label = Label, color = Color, shape = SC_marker))+geom_point(size = 3)+geom_text_repel(nudge_y = .002)+theme_test()+geom_hline(yintercept = avg+(1.5*sd), linetype = "dashed")+theme(axis.text.x = element_blank(), axis.text.y = element_text(colour = "black"), axis.ticks.y = element_line(colour = "black"), axis.ticks.x = element_blank(), legend.position = "right")+ylab("log(T2 AFU/T1 AU)")+xlab("Surface Marker")+scale_color_manual(values = c("black", "#E093C3FF"))+scale_shape_manual(values = c(16,8))
+ggsave(filename = '/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Melanocyte_SM_Screen_Dotplot.pdf', height = 3, width = 5.2, dpi = 600)
+
+###supplementary table
+# 1. Mean T1 and T2 intensities per marker (same grouping as diff_df)
+int_df <- master.intensity.df %>%
+  group_by(SM, MelType) %>%
+  summarise(mean_intensity = mean(Avg.Intensity), .groups = "drop") %>%
+  pivot_wider(names_from = MelType, values_from = mean_intensity)
+
+res_df <- diff_df %>%
+  mutate(logFC_scaled = as.numeric(logFC_scaled)) %>%   # scale() returns a matrix column
+  left_join(int_df, by = "SM")
+
+# 2. Sanity checks
+cat("Non-finite log ratios (zero/negative intensities; should be 0):", sum(!is.finite(res_df$logFC)), "\n")
+cat("Markers in diff_df not found in plate map (should be 0):\n")
+print(setdiff(res_df$SM, plate_map$Description))
+cat("\nPlate-map entries with no signal (not in diff_df):", length(setdiff(plate_map$Description, res_df$SM)), "\n")
+cat("\nAny T1-enriched markers (< mean - 1.5 SD)? Text says none:\n")
+print(res_df %>% dplyr::filter(logFC < avg - 1.5 * sd) %>% dplyr::select(SM, logFC))
+cat("\nT2 hits (check against the 8 named in the Results):\n")
+print(res_df %>% dplyr::filter(Color == "T2") %>% dplyr::select(SM, logFC, logFC_scaled))
+cat("\nDescriptions with '_' (likely lost Greek letters, fix by hand):\n")
+print(unique(grep("_", plate_map$Description, value = TRUE)))
+
+# 3. One row per well in the kit, joined by antibody description
+cat_col <- names(plate_map)[3]   # catalog number column
+
+supp <- plate_map %>%
+  left_join(res_df, by = c("Description" = "SM")) %>%
+  mutate(
+    is_control = grepl("isotype|^blank$", Description, ignore.case = TRUE),
+    Result = case_when(
+      Description == "Blank"         ~ "Blank well",
+      is_control                     ~ "Isotype control",
+      is.na(logFC)                   ~ "No signal detected in either population",
+      Color == "T2"                  ~ "T2 enriched (hit)",
+      logFC < avg - 1.5 * sd         ~ "T1 enriched (hit)",
+      TRUE                           ~ "No difference"
+    )
+  ) %>%
+  transmute(
+    Plate, Well,
+    `Catalog #` = .data[[cat_col]],
+    Clone, Antigen = Description, Isotype,
+    `T1 mean intensity (AFU)` = signif(T1, 3),
+    `T2 mean intensity (AFU)` = signif(T2, 3),
+    `ln(T2/T1)` = round(logFC, 3),
+    `SD from mean log ratio` = round(logFC_scaled, 2),
+    `Previously identified Schwann cell surface marker` = SC_marker,
+    Result
+  )
+
+print(table(supp$Result))
+
+# 4. Write formatted workbook
+wb <- createWorkbook()
+addWorksheet(wb, "Surface marker screen")
+writeData(wb, 1, supp, headerStyle = createStyle(textDecoration = "bold", border = "bottom", wrapText = TRUE))
+freezePane(wb, 1, firstRow = TRUE)
+setColWidths(wb, 1, cols = 1:ncol(supp), widths = "auto")
+addStyle(wb, 1, createStyle(fgFill = "#F6D3E8"),
+         rows = which(supp$Result == "T2 enriched (hit)") + 1,
+         cols = 1:ncol(supp), gridExpand = TRUE)
+saveWorkbook(wb, "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/Supplementary_Table_Surface_Marker_Screen.xlsx", overwrite = TRUE)
+```
+
+## Figure S5M | Reference T1/T2 signatures in bulk RNA-seq
+
+### Bulk count matrix and sample table
+
+```{r Bulk melanocyte counts and metadata}
+geneLength <- read.csv(file = "/Users/ryansamuel/Downloads/NCC_comparison_gene_lengths.csv", row.names = 1)
+Mel.cyte.oma.counts <- read.table(file = "/Users/ryansamuel/Downloads/gene_count.txt", row.names = 1)
+Mel.counts <- Mel.cyte.oma.counts[,c(5:12)]
+colnames(Mel.counts)
+
+sampleTable <- data.frame(row.names = colnames(Mel.counts),
+                          Sample_rep = as.factor(c("Mel_D35_01", "Mel_D35_02", "Mel_D55_01", "Mel_D55_02", 
+                                                   "Mel_D60_01", "Mel_D60_02", "Mel_D80_01", "Mel_D80_02")),
+                          Sample = as.factor(c("Mel_D35", "Mel_D35", "Mel_D55", "Mel_D55", 
+                                                   "Mel_D60", "Mel_D60", "Mel_D80", "Mel_D80")),
+                          Cell.Type = as.factor(c("T1", "T1", "T1", "T1", 
+                                                   "T2", "T2", "T2", "T2")),
+                          Day = as.factor(c("D35", "D35", "D55", "D55", 
+                                                   "D60", "D60", "D80", "D80")))
+```
+
+### Reference and bulk differential expression
+
+```{r Reference vs bulk differential expression}
+library(DESeq2)
+
+## reference T2 vs T1 (adjust the identity names to match your Cell.Type values)
+Idents(ref) <- LAB
+ref_de <- FindMarkers(ref, ident.1 = "T2 Melanocyte", ident.2 = "T1 Melanocyte",
+                      logfc.threshold = 0, min.pct = 0.1) %>%
+  tibble::rownames_to_column("gene")
+
+## bulk T2 vs T1 (D60/D80 vs D35/D55)
+dds <- DESeqDataSetFromMatrix(Mel.counts, sampleTable, design = ~ Cell.Type)
+dds <- DESeq(dds[rowSums(counts(dds)) >= 10, ])
+bulk_de <- as.data.frame(results(dds, contrast = c("Cell.Type", "T2", "T1"))) %>%
+  tibble::rownames_to_column("gene")
+
+cmp <- inner_join(ref_de, bulk_de, by = "gene") %>%
+  dplyr::filter(!is.na(log2FoldChange))
+sig <- cmp %>% dplyr::filter(p_val_adj < 0.05 | padj < 0.05)
+
+cor(cmp$avg_log2FC, cmp$log2FoldChange, method = "spearman")      # all shared genes
+cor(sig$avg_log2FC, sig$log2FoldChange, method = "spearman")      # DE in either
+mean(sign(sig$avg_log2FC) == sign(sig$log2FoldChange))            # fraction concordant
+
+ggplot(sig, aes(avg_log2FC, log2FoldChange)) +
+  geom_hline(yintercept = 0, color = "grey80") + geom_vline(xintercept = 0, color = "grey80") +
+  geom_point(size = 0.6, alpha = 0.5) + geom_smooth(method = "lm", se = FALSE) +
+  theme_classic() + labs(x = "reference T2 vs T1 (log2FC)", y = "bulk T2 vs T1 (log2FC)")
+```
+
+### Figure S5M | Marker enrichment
+
+```{r Figure S5M}
+## 1. concordance as a function of reference effect size and bulk significance
+thr <- c(0.5, 1, 1.5, 2, 3)
+bind_rows(lapply(thr, function(t) {
+  d <- cmp %>% dplyr::filter(p_val_adj < 0.05, abs(avg_log2FC) > t)
+  data.frame(ref_lfc_cutoff = t, n_genes = nrow(d),
+             concordance = mean(sign(d$avg_log2FC) == sign(d$log2FoldChange)),
+             spearman = cor(d$avg_log2FC, d$log2FoldChange, method = "spearman"))
+}))
+
+## 2. do the reference markers show up in the bulk ranking? (fgsea)
+library(fgsea)
+t2_up <- ref_de %>% dplyr::filter(p_val_adj < 0.01, avg_log2FC >  1) %>% slice_max(avg_log2FC, n = 100) %>% pull(gene)
+t1_up <- ref_de %>% dplyr::filter(p_val_adj < 0.01, avg_log2FC < -1) %>% slice_min(avg_log2FC, n = 100) %>% pull(gene)
+stat <- bulk_de %>% dplyr::filter(!is.na(stat)) %>% { setNames(.$stat, .$gene) }
+fg <- fgsea(list(ref_T2_markers = t2_up, ref_T1_markers = t1_up), stat, nPermSimple = 10000)
+fg[, c("pathway", "size", "NES", "pval", "padj")]
+plotEnrichment(t2_up, stat) + ggtitle("Reference T2 markers in bulk T2 vs T1 ranking")
+plotEnrichment(t1_up, stat) + ggtitle("Reference T1 markers in bulk T2 vs T1 ranking")
+
+## 3. the melanocyte core genes, which link back to the reviewer comment
+core <- c("MITF", "TYR", "DCT", "PMEL", "TYRP1", "MLANA", "CD44")
+cmp %>% dplyr::filter(gene %in% core) %>%
+  dplyr::select(gene, ref_log2FC = avg_log2FC, bulk_log2FC = log2FoldChange, bulk_padj = padj)
+
+library(fgsea); library(ggplot2); library(patchwork)
+
+sets <- list(ref_T2_markers = t2_up, ref_T1_markers = t1_up)
+
+enrich_plot <- function(pw, title, corner = c("topright", "bottomleft")) {
+  corner <- match.arg(corner)
+  r <- fg[fg$pathway == pw, ]
+  lab <- sprintf("NES = %.2f\npadj = %s", r$NES, format(r$padj, digits = 2, scientific = TRUE))
+  pos <- switch(corner,
+    topright   = list(x = Inf,  y = Inf,  hjust = 1.1,  vjust = 1.4),
+    bottomleft = list(x = -Inf, y = -Inf, hjust = -0.1, vjust = -0.4))
+  plotEnrichment(sets[[pw]], stat) +
+    annotate("text", x = pos$x, y = pos$y, hjust = pos$hjust, vjust = pos$vjust,
+             label = lab, size = 4.5, fontface = "bold") +
+    labs(title = title, x = "rank in bulk T2 vs T1 (high = up in T2)", y = "enrichment score") +
+    theme(plot.title = element_text(size = 13))
+}
+
+p_t2 <- enrich_plot("ref_T2_markers", "Reference T2 markers", "topright")
+p_t1 <- enrich_plot("ref_T1_markers", "Reference T1 markers", "bottomleft")
+
+p_t2 + p_t1
+ggsave(file.path(outputDir, "bulk_vs_reference_marker_enrichment.pdf"),
+       p_t2 + p_t1, width = 7, height = 5)
+```
+

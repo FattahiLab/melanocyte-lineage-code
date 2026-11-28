@@ -1,0 +1,251 @@
+---
+title: "Figure S4 | T1 to T2 lineage competence is robust to exogenous factors"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+> Requires objects built by the `pipeline/` notebooks. Run those first in the same
+> session, or load their saved outputs, before running the chunks below.
+
+> **Figure S4H** is produced alongside S1H in `figures/Figure_1_and_S1.Rmd`.
+> **Figure S4M** is produced by `pipeline/14_trajectory_scFates_moscot.Rmd`.
+
+## Figure S4B | Primed S2 NCC induction, UMAP and annotation
+
+```{r Figure S4B}
+outputDir <- "/Users/fattahilab/Desktop/Manuscript Figures/"
+
+DimPlot(dir_D15_all, reduction = "umap", group.by = "Cell.Type", pt.size = 2, cols = dir_D15_celltype_cols) + theme_void() +theme(legend.position = "none")+ggtitle("")
+ggsave(paste0(outputDir, "/UMAP.dir_D15_all.Cell.Type.jpeg"), width = 4, height = 4, dpi = 320)
+
+DotPlot(dir_D15_all, features = "SOX10", assay = "alra", scale = F, scale.min = 0, scale.max = 100) + theme(axis.text.x = element_text(angle = 90, vjust = .5, hjust = 1, size = 18), axis.text.y = element_text(size = 18), axis.title.y = element_blank(),axis.title.x = element_blank(), legend.text = element_text(size = 18), title = element_text(size = 18))+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))
+ggsave(paste0(outputDir, "/DotPlot.dir_D15_all.SOX10.pdf"), width = 6, height = 4, dpi = 320)
+
+ggplot(dir_D15_all@meta.data, aes(x = sample, fill = factor(dir_D15_all$Cell.Type, levels=rev(levels(dir_D15_all$Cell.Type))))) + geom_bar(position = "fill") +theme_minimal()  + theme(axis.text.x = element_blank(), axis.title.x = element_text(size = 15),legend.text = element_text(size = 15), legend.title = element_text(size = 15), axis.text.y.left = element_text(size = 15, colour = "black"), axis.title.y = element_text(size = 15)) + ylab("Proportion") + scale_fill_manual(values = rev(dir_D15_celltype_cols)) +xlab("") +NoLegend()
+ggsave(paste0(outputDir, "/BarGraph.dir_D15_all.cell.type.proportions" ,".pdf"), width = 2, height = 4, dpi = 320, limitsize = FALSE)
+```
+
+## Figure S4C | Primed S2 SOX10+ subclustering
+
+```{r Figure S4C}
+outputDir <- "/Users/fattahilab/Desktop/Manuscript Figures/"
+DimPlot(dir_D15_cr, reduction = "umap", group.by = "Subtype", pt.size = 2, cols = dir_D15_subtype_cols) + theme_void() +theme(legend.position = "none")+ggtitle("")
+ggsave(paste0(outputDir, "/UMAP.dir_D15_cr.Subtype.jpeg"), width = 4, height = 4, dpi = 320)
+```
+
+## Figure S4D | MITF expression and proportions, S2 vs primed S2
+
+```{r Figure S4D}
+datasets <- c("indir_D15_cr", "dir_D15_cr")
+color.palettes <- c("indir_D15_subtype_cols", "dir_D15_subtype_cols")
+outputDir <- "/Users/fattahilab/Desktop/Manuscript Figures/"
+
+#MITF Expression
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  DotPlot(seur_obj, features = "MITF", assay = "alra", scale = F, scale.min = 0, scale.max = 100) + theme(axis.text.x = element_text(angle = 90, vjust = .5, hjust = 1, size = 18), axis.text.y = element_text(size = 18), axis.title.y = element_blank(), axis.title.x = element_blank(), legend.text = element_text(size = 18), title = element_text(size = 18))+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))
+  ggsave(paste0(outputDir, "/DotPlot.", datasets[i], ".SOX10.pdf"), width = 6, height = 4, dpi = 320)
+}
+
+#CellType Proportion Plots
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  cols <- get(color.palettes[i])
+  ggplot(seur_obj@meta.data, aes(x = sample, fill = factor(seur_obj$Subtype, levels=rev(levels(seur_obj$Subtype))))) + geom_bar(position = "fill") +theme_minimal()  + theme(axis.text.x = element_blank(), axis.title.x = element_text(size = 15),legend.text = element_text(size = 15), legend.title = element_text(size = 15), axis.text.y.left = element_text(size = 15, colour = "black"), axis.title.y = element_text(size = 15)) + ylab("Proportion") + scale_fill_manual(values = rev(cols)) +xlab("") +NoLegend()
+  ggsave(paste0(outputDir, "/BarGraph.",datasets[i], ".cell.type.proportions" ,".pdf"), width = 2, height = 4, dpi = 320, limitsize = FALSE)
+}
+```
+
+## Figure S4F | S5 hub induction, UMAP, SOX10 and proportions
+
+```{r Figure S4F}
+# S5 hub induction. Identical loop to Figure 1C in figures/Figure_1_and_S1.Rmd,
+# run on the D41 dataset only.
+datasets <- c("indir_D41_all")
+color.palettes <- c("indir_D41_celltype_cols")
+#outputDir <- "/Users/fattahilab/Desktop/Manuscript Figures/"
+outputDir <- "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/NatComms_Revision_Figures/"
+
+#UMAPs
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  cols <- get(color.palettes[i])
+  DimPlot(seur_obj, reduction = "umap", group.by = "Cell.Type", pt.size = 2, cols = cols) + theme_void() +theme(legend.position = "none")+ggtitle("")
+  ggsave(paste0(outputDir, "/UMAP.", datasets[i], ".Cell.Type.jpeg"), width = 4, height = 4, dpi = 320)
+}
+
+#SOX10 Expression
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  DotPlot(seur_obj, features = "SOX10", assay = "alra", scale = F, scale.min = 0, scale.max = 100) + theme(axis.text.x = element_text(angle = 90, vjust = .5, hjust = 1, size = 18), axis.text.y = element_text(size = 18), axis.title.y = element_blank(), axis.title.x = element_blank(), legend.text = element_text(size = 18), title = element_text(size = 18))+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))
+  ggsave(paste0(outputDir, "/DotPlot.", datasets[i], ".SOX10.pdf"), width = 6, height = 4, dpi = 320)
+}
+
+#CellType Proportion Plots
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  cols <- get(color.palettes[i])
+  ggplot(seur_obj@meta.data, aes(x = sample, fill = factor(seur_obj$Cell.Type, levels=rev(levels(seur_obj$Cell.Type))))) + geom_bar(position = "fill") +theme_minimal()  + theme(axis.text.x = element_blank(), axis.title.x = element_text(size = 15),legend.text = element_text(size = 15), legend.title = element_text(size = 15), axis.text.y.left = element_text(size = 15, colour = "black"), axis.title.y = element_text(size = 15)) + ylab("Proportion") + scale_fill_manual(values = rev(cols)) +xlab("") +NoLegend()
+  ggsave(paste0(outputDir, "/BarGraph.",datasets[i], "cell.type.proportions" ,".pdf"), width = 2, height = 4, dpi = 320, limitsize = FALSE)
+}
+```
+
+```{r Figure S4F subclustering}
+# S5 hub subclustering. Identical loop to Figure 1D.
+datasets <- c("indir_D41_cr")
+color.palettes <- c("indir_D41_subtype_cols")
+outputDir <- "/Users/fattahilab/Desktop/Manuscript Figures/"
+
+#UMAPs
+for(i in 1:length(datasets)){
+  seur_obj <- get(datasets[i])
+  cols <- get(color.palettes[i])
+  DimPlot(seur_obj, reduction = "umap", group.by = "Subtype", pt.size = 2, cols = cols) + theme_void() +theme(legend.position = "none")+ggtitle("")
+  ggsave(paste0(outputDir, "/UMAP.", datasets[i], ".Subtype.jpeg"), width = 4, height = 4, dpi = 320)
+}
+```
+
+## Figure S4I | S5 cells projected onto the Kastriti et al. reference
+
+```{r Figure S4I}
+ref_seu <- adameyko.sub
+query_seu <- indir_D41_all
+
+# --- reference raw counts: genes (rows) x cells (cols), dgCMatrix ----------
+ref_counts <- LayerData(ref_seu, assay = "RNA", layer = "counts")
+
+ref_counts <- as(ref_counts, "CsparseMatrix")
+
+# --- reference cell-type labels ---
+ref_meta <- adameyko.sub@meta.data
+ref_meta$Cell.Types <- as.character(ref_meta$Cell.Types)
+ref_labels <- setNames(ref_meta$Cell.Types, rownames(ref_meta))
+ref_labels <- ref_labels[colnames(ref_counts)]
+
+# --- reference UMAP coordinates ---
+ref_umap <- Embeddings(adameyko.sub, reduction = "umap")  # check Reductions(adameyko.sub) for the exact name
+ref_umap <- ref_umap[colnames(ref_counts), , drop = FALSE]
+
+# Example if you have a Seurat object `query_seu` with a standard RNA assay:
+# query_counts <- GetAssayData(query_seu, assay = "RNA", slot = "counts")
+query_counts <- LayerData(query_seu, assay = "RNA", layer = "counts")
+
+query_counts <- as(query_counts, "CsparseMatrix")
+
+## ---------------------------------------------------------------------------
+## 2. Harmonize gene symbols (SPECIES CHECK -- see notes above)
+## ---------------------------------------------------------------------------
+## The paper's reference uses mouse-style Title Case gene symbols (Sox10, not
+## SOX10). If your query is human, the notebooks handle this crudely by just
+## case-converting human symbols to Title Case and matching directly:
+#
+rownames(query_counts) <- stringr::str_to_title(rownames(query_counts))
+#
+## This only works for genes whose mouse/human orthologs share the same root
+## spelling. If overlap with ref_counts genes ends up small, use a proper
+## ortholog map (biomaRt / a static homology table) instead of this shortcut.
+## If your query IS mouse, skip this step entirely.
+
+common_genes <- intersect(rownames(ref_counts), rownames(query_counts))
+message("Shared genes after harmonization: ", length(common_genes))
+stopifnot(length(common_genes) > 500)  # sanity check -- adjust threshold to taste
+
+ref_counts   <- ref_counts[common_genes, ]
+query_counts <- query_counts[common_genes, ]
+
+## ---------------------------------------------------------------------------
+## 3. Per-dataset pagoda2 preprocessing (mirrors basicP2proc calls in the repo)
+## ---------------------------------------------------------------------------
+p2_ref   <- basicP2proc(ref_counts,   n.cores = 20, n.odgenes = 1e3, nPcs = 100,
+                         get.largevis = FALSE, get.tsne = FALSE, make.geneknn = FALSE)
+p2_query <- basicP2proc(query_counts, n.cores = 20, n.odgenes = 1e3, nPcs = 100,
+                         get.largevis = FALSE, get.tsne = FALSE, make.geneknn = FALSE)
+
+# recompute the query's PCA using the reference's odgene set instead of its own
+p2_query$calculatePcaReduction(nPcs    = 100, odgenes = p2_ref$misc$odgenes, maxit   = 1000)
+
+## ---------------------------------------------------------------------------
+## 4. Build the joint conos graph (same parameters as the paper's notebooks)
+## ---------------------------------------------------------------------------
+panel <- list(ref = p2_ref, query = p2_query)
+
+con <- Conos$new(panel, n.cores = 1)
+con$buildGraph(k = 15, k.self = 5, space = "PCA", ncomps = 30)
+
+graph_conn <- igraph::as_adjacency_matrix(con$graph, attr = "weight")
+members    <- colnames(graph_conn)
+
+## ---------------------------------------------------------------------------
+## 5. Propagate reference labels onto the joint graph (conos label diffusion)
+## ---------------------------------------------------------------------------
+assign_proj <- con$propagateLabels(labels = ref_labels, verbose = FALSE)
+proj_names  <- names(assign_proj$labels)
+
+## ---------------------------------------------------------------------------
+## 6. Subset the graph to query x reference cross-edges only
+## ---------------------------------------------------------------------------
+## conos prefixes cell names with the panel name you gave it above, so filter
+## on "query"/"ref" instead of the "SS2"/tenx pattern used in the notebooks.
+query_members <- members[members %in% colnames(query_counts)]
+ref_members   <- members[members %in% colnames(ref_counts)]
+
+graph_conn_qr <- graph_conn[query_members, ref_members]
+
+## ---------------------------------------------------------------------------
+## 7. Weighted-average projection of reference UMAP onto query cells
+##    (this line is the actual "projection into the dimensionally reduced
+##    space" step in the paper -- reproduced faithfully from the notebook)
+## ---------------------------------------------------------------------------
+ref_umap_ordered <- ref_umap[ref_members, , drop = FALSE]
+
+proj_umap <- t(sapply(seq_len(nrow(graph_conn_qr)), function(i) {
+  w <- graph_conn_qr[i, ]
+  if (sum(w) == 0) return(c(NA_real_, NA_real_))
+  c(sum(w * ref_umap_ordered[, 1]) / sum(w),
+    sum(w * ref_umap_ordered[, 2]) / sum(w))
+}))
+rownames(proj_umap) <- query_members
+colnames(proj_umap) <- c("UMAP_1", "UMAP_2")
+
+## ---------------------------------------------------------------------------
+## 8. Assemble results
+## ---------------------------------------------------------------------------
+query_projected_labels <- setNames(
+  assign_proj$labels[query_members],
+  query_members
+)
+
+results <- data.frame(
+  cell = rownames(proj_umap),
+  UMAP_1 = proj_umap[, "UMAP_1"],
+  UMAP_2 = proj_umap[, "UMAP_2"],
+  projected_assignment = query_projected_labels[rownames(proj_umap)]
+)
+
+# pull in the query's own metadata, keyed on cell barcode
+query_meta <- query_seu@meta.data
+query_meta$cell <- rownames(query_meta)
+
+# sanity check before merging -- every projected cell should have metadata
+stopifnot(all(results$cell %in% query_meta$cell))
+
+results <- merge(results, query_meta, by = "cell", all.x = TRUE, sort = FALSE)
+
+ref_df <- data.frame(UMAP_1 = ref_umap[, 1], UMAP_2 = ref_umap[, 2])
+
+ggplot() +
+  geom_point(data = ref_df, aes(UMAP_1, UMAP_2), color = "grey15", size = 0.4) +
+  geom_point(data = results, aes(UMAP_1, UMAP_2, color = Cell.Type),
+             size = 2) +
+  theme_void()+scale_color_manual(values = indir_D41_celltype_cols)+
+  labs(title = "Query cells projected into glialfates reference UMAP")+coord_fixed()+theme(plot.background = element_rect(fill = "white", color = NA))
+ggsave(paste0(outputDir, '/S5_projected_on_Kastriti.jpeg'), height = 4,width = 4, dpi = 320)
+
+ggplot(results, aes(x = Cell.Type, fill =  projected_assignment)) + geom_bar(position = "fill") +theme_test() + scale_fill_manual(values = adameyko.cols)+ theme(axis.title.x = element_text(size = 15), axis.text.x = element_text(angle = 90, vjust = .5, hjust = 1, color = "black"),legend.text = element_text(size = 15), legend.title = element_text(size = 15), axis.text.y.left = element_text(size = 15, colour = "black"), axis.title.y = element_text(size = 15)) + ylab("Proportion") +xlab("")
+ggsave(paste0(outputDir, '/S5_projected_Kastriti_assignments_proportion_barplot.pdf'), height = 4,width = 4, dpi = 320)
+```
+

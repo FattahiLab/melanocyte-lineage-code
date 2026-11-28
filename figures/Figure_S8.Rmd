@@ -1,0 +1,270 @@
+---
+title: "Figure S8 | T1 and T2 progenitor markers in the Kastriti et al. dataset"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+> Requires `adameyko.sub` from `pipeline/06_kastriti_reference_setup.Rmd` and the
+> helpers in `R/signature_scoring_functions.R`.
+
+```{r source-functions}
+source("../R/signature_scoring_functions.R")
+```
+
+## Figure S8A | Identifying lineage-unassigned cells
+
+```{r Figure S8A}
+source("/sadra/fattahilab/ryan/Ryans_Functions.R")
+oTab <- singleCellNet::utils_loadObject('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/human_mouse_genes_Jul_24_2018.rda')
+
+load(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/mature.melanocytes.RData")
+load(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/indir_D15_cr.RData")
+load(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/indir_D22_cr.RData")
+load(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/indir_D30_cr.RData")
+load(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/indir_D41_cr.RData")
+
+full.dataset <- merge(mature.melanocytes, c(indir_D15_cr, indir_D22_cr, indir_D30_cr, indir_D41_cr))
+
+full.dataset$Cell_States <-plyr::mapvalues(x = as.character(full.dataset$Subtype),
+                                     from = c("T1 Melanocyte 1", "T1 Melanocyte 2", "T2 Melanocyte 2", "T2 Melanocyte 1", "S2 NCC1", "S2 NCC2", "S3 NCC3", "S3 NCC1", "S3 NCC2", "S4 NCC1", "S4 NCC3", "S4 NCC2", "SCPs", "Early SCs", "SCPDs"),
+                                     to = c("T1 Melanocyte", "T1 Melanocyte", "T2 Melanocyte", "T2 Melanocyte", "S2 NCC1", "S2 NCC2", "S3 NCC3", "S3 NCC1", "S3 NCC2", "S4 NCC1", "S4 NCC3", "S4 NCC2", "SCPs", "Early SCs", "SCPDs"))
+
+full.dataset$Lineage_Res1 <- plyr::mapvalues(x = as.character(full.dataset$Cell_States),
+                                     from = c("T1 Melanocyte", "T2 Melanocyte", "S2 NCC1", "S2 NCC2", "S3 NCC3", "S3 NCC1", "S3 NCC2", "S4 NCC1", "S4 NCC3", "S4 NCC2", "SCPs", "Early SCs", "SCPDs"),
+                                     to = c("T1 Lineage", "T2 Lineage", "Uncommitted", "T1 Lineage", "T2 Lineage", "Uncommitted", "T1 Lineage", "Uncommitted", "T2 Lineage", "Glia Lineage", "T2 Lineage", "Glia Lineage", "T2 Lineage"))
+full.dataset$Lineage_Res2 <- plyr::mapvalues(x = as.character(full.dataset$Cell_States),
+                                     from = c("T1 Melanocyte", "T2 Melanocyte", "S2 NCC1", "S2 NCC2", "S3 NCC3", "S3 NCC1", "S3 NCC2", "S4 NCC1", "S4 NCC3", "S4 NCC2", "SCPs", "Early SCs", "SCPDs"),
+                                     to = c("T1 Melanocyte", "T2 Melanocyte", "Uncommitted", "T1 Progenitor", "T2 Progenitor", "Uncommitted", "T1 Progenitor", "Uncommitted", "T2 Progenitor", "Glia Lineage", "T2 Progenitor", "Glia Lineage", "T2 Progenitor"))
+full.dataset$Lineage_Res3 <- plyr::mapvalues(x = as.character(full.dataset$Cell_States),
+                                     from = c("T1 Melanocyte", "T2 Melanocyte", "S2 NCC1", "S2 NCC2", "S3 NCC3", "S3 NCC1", "S3 NCC2", "S4 NCC1", "S4 NCC3", "S4 NCC2", "SCPs", "Early SCs", "SCPDs"),
+                                     to = c("T1 Melanocyte", "T2 Melanocyte", "Uncommitted", "T1 NCC", "T2 NCC", "Uncommitted", "T1 NCC", "Uncommitted", "T2 NCC", "Glia NCC", "T2 SC", "Glia SC", "T2 SC"))
+full.dataset$Lineage_Res4 <- plyr::mapvalues(x = as.character(full.dataset$Cell_States),
+                                     from = c("T1 Melanocyte", "T2 Melanocyte", "S2 NCC1", "S2 NCC2", "S3 NCC3", "S3 NCC1", "S3 NCC2", "S4 NCC1", "S4 NCC3", "S4 NCC2", "SCPs", "Early SCs", "SCPDs"),
+                                     to = c("T1 Melanocyte", "T2 Melanocyte", "S2 NCC1", "S2 NCC2", "S3 NCC3", "S3 NCC1", "S3 NCC2", "S4 NCC1", "S4 NCC3", "S4 NCC2", "SCPs", "Early SCs", "SCPDs"))
+
+full.dataset$Lineage_Res3.5 <- plyr::mapvalues(x = as.character(full.dataset$Cell_States),
+                                     from = c("T1 Melanocyte", "T2 Melanocyte", "S2 NCC1", "S2 NCC2", "S3 NCC3", "S3 NCC1", "S3 NCC2", "S4 NCC1", "S4 NCC3", "S4 NCC2", "SCPs", "Early SCs", "SCPDs"),
+                                     to = c("T1 Melanocyte", "T2 Melanocyte", "S2 NCC", "T1 NCC", "T2 NCC", "S3 NCC", "T1 NCC", "S4 NCC", "T2 NCC", "Glia NCC", "T2 SC", "Early SC", "T2 SC"))
+
+load("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/adameyko.paper.format.RData")
+adameyko.sub <- NormalizeData(adameyko.sub)
+hub_scenic <- read_h5ad("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/GSE201257_adata_scenic.h5ad")
+TF_Activities <- as.data.frame(hub_scenic$X)
+colnames(TF_Activities) <- sub("\\(\\+\\)", "_activity", colnames(TF_Activities))
+adameyko.sub <- AddMetaData(adameyko.sub, metadata = TF_Activities)
+
+NCC_only <- full.dataset[,which(full.dataset$Lineage_Res3.5 %in% c("S2 NCC", "S3 NCC", "S4 NCC", "T1 NCC", "T2 NCC"))]
+adameyko.sub <- cluster.signature.scoring(adameyko.sub, NCC_only, query.grouping = "Subtypes", reference.grouping = "Lineage_Res3.5", DE.min.pct = .25, DE.logfc.threshold = .25, reference.species = "Human", query.species = "mouse", oTab = oTab)
+
+celltype_scores <- list("ChC" = c("Th", "Dbh", "Chga", "Chgb", "Slc18a1", "Slc18a2"),
+                        "Melanocytes" = c("Dct", "Mitf", "Pmel", "Tyr"),
+                        "Satellite" = c("Rgcc", "Fabp7", "Ptn"),
+                        "Schwann" = c("Mal", "Pmp22", "Gjc3", "Fbxo7", "Plp1", "Mpz", "Dhh"),
+                        "EndFib" = c("Lum", "Dcn", "Fbn1", "Cd34", "Dlk1", "Fn1"),
+                        "Sympathetic" = c("Cartpt", "Prph", "Mapt", "Maoa"),
+                        "NCC" = c("Sox9", "Wnt1", "Ets1", "Snai1", "Gfra1"),
+                        "EGC" = c("Phox2b", "Ctgf", "Nfia", "Tgfb2", "S100b"),
+                        "BCC" = c("Prss56", "Egr2", "Wif1", "Hey2"),
+                        "Sensory" = c("Prdm12", "Isl2", "Six1", "Neurod1", "Neurod4"),
+                        "ENC" = c("Ret", "Phox2a", "Chrna3", "Sox11", "Elavl4"),
+                        "Mesenchyme" = c("Twist1", "Prrx1", "Prrx2", "Pdgfra"),
+                        "NMJ" = c("Pou3f1", "Itga8", "Cpm"))
+
+adameyko.sub <- AddModuleScore(adameyko.sub, features = celltype_scores)
+score_columns <- c((ncol(adameyko.sub@meta.data)-12):ncol(adameyko.sub@meta.data))
+colnames(adameyko.sub@meta.data)[score_columns] <- paste0(names(celltype_scores), "_Score")
+
+score_columns <- score_columns[-c(7,13)]
+adameyko.sub$Lin_Commit <- "Uncommitted"
+committed_cells <- which(adameyko.sub$ChC_Score >= .5 | adameyko.sub$Satellite_Score >= 1.75 | adameyko.sub$Schwann_Score >= .75 | adameyko.sub$EndFib_Score >= .5 | adameyko.sub$Sympathetic_Score >= .5 | adameyko.sub$EGC_Score >= .5 | adameyko.sub$BCC_Score >= .5 | adameyko.sub$Sensory_Score >= 1 | adameyko.sub$ENC_Score >= .1 | adameyko.sub$Mesenchyme_Score >= .5 | adameyko.sub$Melanocytes_Score >= 2)
+for(i in 1:length(committed_cells)){
+  adameyko.sub$Lin_Commit[committed_cells[i]] <- sub("_Score", "", colnames(adameyko.sub@meta.data[score_columns])[which(adameyko.sub@meta.data[committed_cells[i],score_columns] == max(adameyko.sub@meta.data[committed_cells[i],score_columns]))])
+}
+adameyko.sub$Lin_Commit <- factor(adameyko.sub$Lin_Commit, levels = c("Uncommitted", names(celltype_scores)[-c(7,13)]))
+
+table(is.na(adameyko.sub$Lin_Commit), adameyko.sub$Cell.Types)
+
+DimPlot(adameyko.sub, group.by = "Lin_Commit", label = F, cols = c("grey", "#3577B3", "#F9B0AF", "#FBD702", "#DC79C2", "#B1C7E6", "#47BECE", "#F58023", "#CC2C30", "#B5BD63", "#3F9D68", "#A644FB", "#B69169"))+theme_void()+coord_fixed()
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Adameyjo_lineage_committed_Modules_score_annotations.jpeg', height = 4,width = 4, dpi = 320)
+
+DimPlot(adameyko.sub, reduction = "umap", group.by = "leiden", label = F, pt.size = .1, cells.highlight = colnames(adameyko.sub)[-which(adameyko.sub$ChC_Score > .5 | adameyko.sub$Satellite_Score > 1.75 | adameyko.sub$Schwann_Score > .75 | adameyko.sub$EndFib_Score > .5 | adameyko.sub$Sympathetic_Score > .5 | adameyko.sub$EGC_Score > .5 | adameyko.sub$BCC_Score > .5 | adameyko.sub$Sensory_Score > 1 | adameyko.sub$ENC_Score > .1 | adameyko.sub$Mesenchyme_Score > .5 | adameyko.sub$Melanocytes_Score > 2)])+theme_void()+NoLegend()+coord_fixed()+ggtitle("Non-Lineage Committed")
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Adameyko_nonlineage_committed_cells_highlight.jpeg', height = 4,width = 4, dpi = 320)
+
+
+DimPlot(adameyko.sub[,-which(adameyko.sub$ChC_Score > .5 | adameyko.sub$Satellite_Score > 1.75 | adameyko.sub$Schwann_Score > .75 | adameyko.sub$EndFib_Score > .5 | adameyko.sub$Sympathetic_Score > .5 | adameyko.sub$EGC_Score > .5 | adameyko.sub$BCC_Score > .5 | adameyko.sub$Sensory_Score > 1 | adameyko.sub$ENC_Score > .1 | adameyko.sub$Mesenchyme_Score > .5 | adameyko.sub$Melanocytes_Score > 2)], group.by = "leiden", label = F)+theme_void()+coord_fixed()+NoLegend()
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Adameyko_nonlineage_committed_cells_subset.jpeg', height = 4,width = 4, dpi = 320)
+
+
+perc_left <- table(adameyko.sub$leiden[-which(adameyko.sub$ChC_Score > .5 | adameyko.sub$Satellite_Score > 1.75 | adameyko.sub$Schwann_Score > .75 | adameyko.sub$EndFib_Score > .5 | adameyko.sub$Sympathetic_Score > .5 | adameyko.sub$EGC_Score > .5 | adameyko.sub$BCC_Score > .5 | adameyko.sub$Sensory_Score > 1 | adameyko.sub$ENC_Score > .1 | adameyko.sub$Mesenchyme_Score > .5 | adameyko.sub$Melanocytes_Score > 2)])/table(adameyko.sub$leiden)
+clusters_left <- names(perc_left)[which(perc_left>.25)]
+
+perc_left_df <- as.data.frame(perc_left)
+perc_left_df$Var1 <- factor(perc_left_df$Var1, levels = as.character(c(0,seq(1:29))))
+ggplot(perc_left_df, aes(x = Var1, y = Freq, fill = Var1))+geom_bar(stat = "identity")+theme_test()+geom_hline(yintercept = .25, linetype = "dashed", color = "red")+NoLegend()+ylab("% of Cluster Unassigned")+xlab("Leiden cluster")+theme(axis.text = element_text(color = "black"), axis.ticks = element_line(color = "black"), axis.text.x = element_text(angle = 90, hjust = 1, vjust = .5))
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Adameyko_nonlineage_committed_cells_barplot.pdf', height = 2.5,width = 4, dpi = 320)
+
+
+adameyko.sub.lin <- adameyko.sub[,-which(adameyko.sub$ChC_Score > .5 | adameyko.sub$Satellite_Score > 1.75 | adameyko.sub$Schwann_Score > .75 | adameyko.sub$EndFib_Score > .5 | adameyko.sub$Sympathetic_Score > .5 | adameyko.sub$EGC_Score > .5 | adameyko.sub$BCC_Score > .5 | adameyko.sub$Sensory_Score > 1 | adameyko.sub$ENC_Score > .1 | adameyko.sub$Mesenchyme_Score > .5 | adameyko.sub$Melanocytes_Score > 2)]
+adameyko.sub.lin <- adameyko.sub.lin[,which(adameyko.sub.lin$leiden %in% clusters_left)]
+
+DimPlot(adameyko.sub.lin, group.by = "leiden", label = T)+theme_void()+coord_fixed()+NoLegend()
+
+adameyko.sub.lin$Unassigned_Ident <- plyr::mapvalues(x = as.character(adameyko.sub.lin$leiden),
+                                     from = c("1", "6", "13", "2", "9", "7", "3", "19"),
+                                     to = c("Unassigned 1", "Unassigned 6", "Unassigned 13", "Cranial NCC", "Trunk NCC", "Trunk NCC", "Hub", "Hub"))
+
+adameyko.sub.lin$Unassigned_Ident <- factor(adameyko.sub.lin$Unassigned_Ident, levels = c("Cranial NCC", "Trunk NCC", "Hub", "Unassigned 1", "Unassigned 6", "Unassigned 13"))
+DimPlot(adameyko.sub.lin, group.by = "Unassigned_Ident", cols = c("tan4", "saddlebrown", "darksalmon", "grey10", "grey40", "grey70"))+theme_void()+coord_fixed()
+ggsave(paste0(outputDir, '/Adameyko_subset_celltypes.jpeg'), height = 4,width = 4, dpi = 320)
+```
+
+### Unassigned cell annotation
+
+```{r Figure S8A unassigned annotation}
+adameyko.sub.lin$Unassigned_Ident <- plyr::mapvalues(x = as.character(adameyko.sub.lin$leiden),
+                                     from = c("1", "6", "13", "2", "9", "7", "3", "19"),
+                                     to = c("Unassigned 1", "Unassigned 6", "Unassigned 13", "Cranial NCC", "Trunk NCC", "Trunk NCC", "Hub", "Hub"))
+
+adameyko.sub.lin$Unassigned_Ident <- factor(adameyko.sub.lin$Unassigned_Ident, levels = c("Cranial NCC", "Trunk NCC", "Hub", "Unassigned 1", "Unassigned 6", "Unassigned 13"))
+DimPlot(adameyko.sub.lin, group.by = "Unassigned_Ident", cols = c("tan4", "saddlebrown", "darksalmon", "grey10", "grey40", "grey70"))+theme_void()+coord_fixed()
+
+VlnPlot(adameyko.sub.lin, features = c("S2_NCC", "S3_NCC", "S4_NCC"), group.by = "Unassigned_Ident", stack = T, flip = T, fill.by = "ident", cols = c("tan4", "saddlebrown", "darksalmon", "grey10", "grey40", "grey70") )+NoLegend()+geom_hline(yintercept = 0)
+
+VlnPlot(adameyko.sub.lin, features = c("T1_NCC", "T2_NCC", "Cd44"), group.by = "Unassigned_Ident", stack = T, flip = T, fill.by = "ident", cols = c("tan4", "saddlebrown", "darksalmon", "grey10", "grey40", "grey70") )+NoLegend()+geom_hline(yintercept = 0)
+
+
+VlnPlot(adameyko.sub.lin, features = c("T1_NCC", "T2_NCC", "Cd44"), group.by = "Unassigned_Ident", stack = T, flip = T, fill.by = "ident", cols = c("tan4", "saddlebrown", "darksalmon", "grey10", "grey40", "grey70") )+NoLegend()+geom_hline(yintercept = 0)
+
+```
+
+## Signature construction and scoring
+
+```{r NCC lineage signatures}
+
+S2_S4_NCCs$Lineage_Res3.5 <- plyr::mapvalues(x = as.character(S2_S4_NCCs$Subtype),
+                                     from = c("S2 NCC1", "S2 NCC2", "S3 NCC3", "S3 NCC1", "S3 NCC2", "S4 NCC1", "S4 NCC3", "S4 NCC2"),
+                                     to = c("S2 NCC", "T1 NCC", "T2 NCC", "S3 NCC", "T1 NCC", "S4 NCC", "T2 NCC", "Glia NCC"))
+
+adameyko.sub <- cluster.signature.scoring(adameyko.sub, S2_S4_NCCs, query.grouping = "Subtypes", reference.grouping = "Lineage_Res3.5", reference.assay = "alra", DE.min.pct = .25, DE.logfc.threshold = .25, reference.species = "Human", query.species = "mouse", oTab = oTab)
+
+
+adameyko.sub.lin_hsg <- seurat_mouse_to_human(adameyko.sub.lin)
+# 1. Make sure the grouping column has exactly the six groups you want
+table(S2_S4_NCCs$Lineage_Res3.5)
+
+# 2. Genes present in the query (adameyko.sub, with mouse symbols converted to human orthologs)
+shared <- rownames(adameyko.sub.lin_hsg[["RNA"]])
+
+# 3. Build signatures from your NCC dataset
+S <- reference.signatures(S2_S4_NCCs, reference.assay = "alra", reference.grouping = "Lineage_Res3.5", genes.keep = NULL, max.genes = Inf, max.cells.per.ident = Inf, exclusive = T)
+
+saveRDS(S, "NCC_lineage_signatures.rds")      # FindAllMarkers is the slow part
+
+# 4. Score the Kastriti dataset with AUCell
+adameyko.sub.lin_hsg <- cluster.signature.scoring(adameyko.sub.lin_hsg, signatures = S, method = "AddModuleScore",
+                                          universe = NULL, query.assay = "RNA", plot = FALSE)
+```
+
+## Figures S8B and S8D | Uncommitted NCC and T1/T2 progenitor module scores
+
+```{r Figures S8B and S8D}
+FeaturePlot(adameyko.sub.lin, features = "S2_NCC", order = T, pt.size = 1, max.cutoff = max_NCC)+scale_color_gradient2(low = "darkblue", mid = "snow", high = "darkred", midpoint = 0, limits = c(min_NCC,max_NCC))+theme_void()+coord_fixed()
+#ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Adameyko_subset_S2_NCC_score.jpeg', height = 4,width = 4, dpi = 320)
+
+FeaturePlot(adameyko.sub.lin, features = "S3_NCC", order = T, pt.size = 1, max.cutoff = max_NCC)+scale_color_gradient2(low = "darkblue", mid = "snow", high = "darkred", midpoint = 0, limits = c(min_NCC,max_NCC))+theme_void()+coord_fixed()
+#ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Adameyko_subset_S3_NCC_score.jpeg', height = 4,width = 4, dpi = 320)
+
+FeaturePlot(adameyko.sub.lin, features = "S4_NCC", order = T, pt.size = 1, max.cutoff = max_NCC)+scale_color_gradient2(low = "darkblue", mid = "snow", high = "darkred", midpoint = 0, limits = c(min_NCC,max_NCC))+theme_void()+coord_fixed()
+#ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Adameyko_subset_S4_NCC_score.jpeg', height = 4,width = 4, dpi = 320)
+
+
+FeaturePlot(adameyko.sub.lin, features = "T1_NCC", order = T, pt.size = 1, max.cutoff = max_T)+scale_color_gradient2(low = "darkblue", mid = "snow", high = "darkred", midpoint = 0, limits = c(min_T,max_T))+theme_void()+coord_fixed()
+#ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Adameyko_subset_T1_NCC_score.jpeg', height = 4,width = 4, dpi = 320)
+
+FeaturePlot(adameyko.sub.lin, features = "T2_NCC", order = T, pt.size = 1, max.cutoff = max_T)+scale_color_gradient2(low = "darkblue", mid = "snow", high = "darkred", midpoint = 0, limits = c(min_T,max_T))+theme_void()+coord_fixed()
+#ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Adameyko_subset_T2_NCC_score.jpeg', height = 4,width = 4, dpi = 320)
+
+DimPlot(adameyko.sub.lin, group.by = "leiden", label = T)+theme_void()+coord_fixed()+NoLegend()
+VlnPlot(adameyko.sub.lin, features = "T1_NCC", group.by = "leiden", sort = T)+NoLegend()+geom_hline(yintercept = 0)
+VlnPlot(adameyko.sub.lin, features = "T2_NCC", group.by = "leiden", sort = T)+NoLegend()+geom_hline(yintercept = 0)
+
+```
+
+### Additional score feature plots
+
+```{r Signature score feature plots}
+FeaturePlot(adameyko.sub.lin_hsg, features = "auc_S2_NCC", pt.size = 1, order = TRUE)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+theme(plot.title = element_text(hjust = .5, face = "bold", size = 25), legend.position = "top", legend.text = element_text(size = 10, angle = 90, hjust = 1))+coord_fixed()
+
+FeaturePlot(adameyko.sub.lin_hsg, features = "auc_S3_NCC", pt.size = 1, order = TRUE)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+theme(plot.title = element_text(hjust = .5, face = "bold", size = 25), legend.position = "top", legend.text = element_text(size = 10, angle = 90, hjust = 1))+coord_fixed()
+
+FeaturePlot(adameyko.sub.lin_hsg, features = "auc_S4_NCC", pt.size = 1, order = TRUE)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+theme(plot.title = element_text(hjust = .5, face = "bold", size = 25), legend.position = "top", legend.text = element_text(size = 10, angle = 90, hjust = 1))+coord_fixed()
+
+FeaturePlot(adameyko.sub.lin_hsg, features = "auc_T1_NCC", pt.size = 1, order = TRUE)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+theme(plot.title = element_text(hjust = .5, face = "bold", size = 25), legend.position = "top", legend.text = element_text(size = 10, angle = 90, hjust = 1))+coord_fixed()
+
+FeaturePlot(adameyko.sub.lin_hsg, features = "sig_T2_NCC", pt.size = 1, order = TRUE)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+theme(plot.title = element_text(hjust = .5, face = "bold", size = 25), legend.position = "top", legend.text = element_text(size = 10, angle = 90, hjust = 1))+coord_fixed()
+
+FeaturePlot(adameyko.sub.lin_hsg, features = "sig_S2_NCC", pt.size = 1, order = TRUE)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+theme(plot.title = element_text(hjust = .5, face = "bold", size = 25), legend.position = "top", legend.text = element_text(size = 10, angle = 90, hjust = 1))+coord_fixed()
+
+FeaturePlot(adameyko.sub.lin_hsg, features = "sig_S3_NCC", pt.size = 1, order = TRUE)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+theme(plot.title = element_text(hjust = .5, face = "bold", size = 25), legend.position = "top", legend.text = element_text(size = 10, angle = 90, hjust = 1))+coord_fixed()
+
+FeaturePlot(adameyko.sub.lin_hsg, features = "sig_S4_NCC", pt.size = 1, order = TRUE)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+theme(plot.title = element_text(hjust = .5, face = "bold", size = 25), legend.position = "top", legend.text = element_text(size = 10, angle = 90, hjust = 1))+coord_fixed()
+
+FeaturePlot(adameyko.sub.lin_hsg, features = "sig_T1_NCC", pt.size = 1, order = TRUE)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+theme(plot.title = element_text(hjust = .5, face = "bold", size = 25), legend.position = "top", legend.text = element_text(size = 10, angle = 90, hjust = 1))+coord_fixed()
+
+FeaturePlot(adameyko.sub.lin_hsg, features = "sig_T2_NCC", pt.size = 1, order = TRUE)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+theme(plot.title = element_text(hjust = .5, face = "bold", size = 25), legend.position = "top", legend.text = element_text(size = 10, angle = 90, hjust = 1))+coord_fixed()
+```
+
+## Figure S8C | SCENIC MITF activity
+
+```{r Figure S8C}
+load("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/adameyko.paper.format.RData")
+adameyko.sub <- NormalizeData(adameyko.sub)
+hub_scenic <- read_h5ad("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/Published Datasets/GSE201257_adata_scenic.h5ad")
+TF_Activities <- as.data.frame(hub_scenic$X)
+colnames(TF_Activities) <- sub("\\(\\+\\)", "_activity", colnames(TF_Activities))
+adameyko.sub <- AddMetaData(adameyko.sub, metadata = TF_Activities)
+
+p1 <- FeaturePlot(adameyko.sub, features = "Mitf", pt.size = 1, order = TRUE)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+theme(plot.title = element_text(hjust = .5, face = "bold", size = 25), legend.position = "top", legend.text = element_text(size = 10, angle = 90, hjust = 1))+coord_fixed()
+p2 <- FeaturePlot(adameyko.sub, features = "Mitf_activity", pt.size = 1, order = TRUE)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+theme(plot.title = element_text(hjust = .5, face = "bold", size = 25), legend.position = "top", legend.text = element_text(size = 10, angle = 90, hjust = 1))+coord_fixed()
+p1|p2
+ggsave(paste0(outputDir, "Kastriti_dataset_mitf_expression_and_activity.jpg"), dpi = 600)
+```
+
+## Figures S8E and S8F | CD44 expression
+
+```{r Figures S8E and S8F}
+max_NCC <- max(c(max(adameyko.sub.lin$S2_NCC), max(adameyko.sub.lin$S3_NCC), max(adameyko.sub.lin$S4_NCC)))
+min_NCC <- min(c(min(adameyko.sub.lin$S2_NCC), min(adameyko.sub.lin$S3_NCC), min(adameyko.sub.lin$S4_NCC)))
+max_T <- min(c(max(adameyko.sub.lin$T1_NCC), max(adameyko.sub.lin$T2_NCC)))
+min_T <- min(c(min(adameyko.sub.lin$T1_NCC), min(adameyko.sub.lin$T2_NCC)))
+
+FeaturePlot(adameyko.sub.lin, features = "S2_NCC", order = T, pt.size = 1, max.cutoff = max_NCC)+scale_color_gradient2(low = "darkblue", mid = "snow", high = "darkred", midpoint = 0, limits = c(min_NCC,max_NCC))+theme_void()+coord_fixed()
+ggsave(paste0(outputDir, '/Adameyko_subset_S2_NCC_score.jpeg'), height = 4,width = 4, dpi = 320)
+
+FeaturePlot(adameyko.sub.lin, features = "S3_NCC", order = T, pt.size = 1, max.cutoff = max_NCC)+scale_color_gradient2(low = "darkblue", mid = "snow", high = "darkred", midpoint = 0, limits = c(min_NCC,max_NCC))+theme_void()+coord_fixed()
+ggsave(paste0(outputDir, '/dameyko_subset_S3_NCC_score.jpeg'), height = 4,width = 4, dpi = 320)
+
+FeaturePlot(adameyko.sub.lin, features = "S4_NCC", order = T, pt.size = 1, max.cutoff = max_NCC)+scale_color_gradient2(low = "darkblue", mid = "snow", high = "darkred", midpoint = 0, limits = c(min_NCC,max_NCC))+theme_void()+coord_fixed()
+ggsave(paste0(outputDir, '/Adameyko_subset_S4_NCC_score.jpeg'), height = 4,width = 4, dpi = 320)
+
+
+FeaturePlot(adameyko.sub.lin, features = "T1_NCC", order = T, pt.size = 1, max.cutoff = max_T)+scale_color_gradient2(low = "darkblue", mid = "snow", high = "darkred", midpoint = 0, limits = c(min_T,max_T))+theme_void()+coord_fixed()
+ggsave(paste0(outputDir, '/Adameyko_subset_T1_NCC_score.jpeg'), height = 4,width = 4, dpi = 320)
+
+FeaturePlot(adameyko.sub.lin, features = "T2_NCC", order = T, pt.size = 1, max.cutoff = max_T)+scale_color_gradient2(low = "darkblue", mid = "snow", high = "darkred", midpoint = 0, limits = c(min_T,max_T))+theme_void()+coord_fixed()
+ggsave(paste0(outputDir, '/Adameyko_subset_T2_NCC_score.jpeg'), height = 4,width = 4, dpi = 320)
+
+FeaturePlot(adameyko.sub.lin, features = "Mitf_activity", order = T)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+coord_fixed()
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Adameyko_subset_MITF_Activity.jpeg', height = 4,width = 4, dpi = 320)
+
+FeaturePlot(adameyko.sub.lin, features = "Cd44", order = T)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+coord_fixed()
+ggsave('/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/Paper Drafts/Faranak Figure Edits/5 Figure format/Revised Figure Drafts/Revision_Figures/Adameyko_subset_CD44y.jpeg', height = 4,width = 4, dpi = 320)
+
+FeaturePlot(adameyko.sub, features = "Cd44", order = T)+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))+theme_void()+coord_fixed()
+ggsave(paste0(outputDir, '/Adameyko_full_CD44.jpeg'), height = 5 ,width = 4, dpi = 320)
+```
+

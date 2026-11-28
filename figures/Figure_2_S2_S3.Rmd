@@ -1,0 +1,302 @@
+---
+title: "Figure 2, S2 and S3 | Two distinct melanogenic trajectories"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+> Requires objects built by the `pipeline/` notebooks. Run those first in the same
+> session, or load their saved outputs, before running the chunks below.
+
+> **Figures S2C-S2G** are produced by `pipeline/07_scfates_harmonized_ncc.Rmd`,
+> which runs as one continuous Python session.
+
+## Figure 2B | Pseudotime lineage reconstruction, stages 2-4
+
+```{r Figure 2B}
+outputDir <- "/Users/fattahilab/Desktop/Manuscript Figures"
+indir_D15_cr.cds <- readRDS(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/indir_D15_cr_monocle3.RDS")
+indir_D22_cr.cds <- readRDS(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/indir_D22_cr_monocle3.RDS")
+indir_D30_cr.cds <- readRDS(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/indir_D30_cr_monocle3.RDS")
+
+datasets <- c("indir_D15_cr.cds", "indir_D22_cr.cds", "indir_D30_cr.cds")
+color.palettes <- c("indir_D15_subtype_cols", "indir_D22_subtype_cols", "indir_D30_subtype_cols")
+for(i in 1:length(datasets)){
+  cds <- get(datasets[i])
+  cols <- get(color.palettes[i])
+  plot_cells(cds, color_cells_by = "Subtype",cell_size = 2, label_branch_points = F, label_roots = T, label_cell_groups = F, label_leaves = T, trajectory_graph_color = "black", trajectory_graph_segment_size = 1.5)+theme_void()+
+  scale_color_manual(values=cols)+NoLegend()
+  ggsave(paste0(outputDir, "/", datasets[i], "_Subtype_monocle3.jpeg"), width = 4, height = 4, dpi = 320)
+  plot_cells(cds, genes = "MITF",cell_size = 2, label_branch_points = F, label_roots = T, label_cell_groups = F, label_leaves = T, trajectory_graph_color = "black", trajectory_graph_segment_size = 1.5)+theme_void()+NoLegend()
+  ggsave(paste0(outputDir, "/", datasets[i], "_MITF_monocle3.jpeg"), width = 4, height = 4, dpi = 320)
+  plot_cells(cds, genes = "MITF",cell_size = 2, label_branch_points = F, label_roots = T, label_cell_groups = F, label_leaves = T, trajectory_graph_color = "black", trajectory_graph_segment_size = 1.5)+theme_void()+theme(legend.position = "bottom")
+  ggsave(paste0(outputDir, "/", datasets[i], "_MITF_legend_monocle3.pdf"), width = 4, height = 4, dpi = 320)
+}
+```
+
+## Figure 2C | SWNE projection of stage 2 and 4 onto stage 3
+
+```{r Figure 2C}
+swne.projection(indir_D22_cr.shared, indir_D15_cr.shared, genes.embed = c("MITF", "SOX10"), reference.group.by="Subtype", query.group.by="Subtype", reference.colors =  indir_D22_subtype_cols, query.colors = indir_D15_subtype_cols)
+swne.projection(indir_D22_cr.shared, indir_D30_cr.shared, genes.embed = c("MITF", "SOX10"), reference.group.by="Subtype", query.group.by="Subtype", reference.colors = indir_D22_subtype_cols, query.colors = indir_D30_subtype_cols)
+```
+
+## Figure 2E | TF module line plots
+
+```{r Figure 2E}
+merged.regulons.NCC.Mel.Paths <- t(merged.regulons.NCC.Mel.Paths)
+for(i in 1:length(Regulon.grouping.list)){
+  merged.regulons.NCC.Mels.sub <- merged.regulons.NCC.Mel.Paths[,colnames(merged.regulons.NCC.Mel.Paths) %in% Regulon.grouping.list[[i]]]
+  merged.regulons.NCC.Mels.temp <- as.data.frame(merged.regulons.NCC.Mels.sub)
+  merged.regulons.NCC.Mels.temp$Average <- rowMeans(merged.regulons.NCC.Mels.temp)
+  merged.regulons.NCC.Mels.temp$Step <- c("D15.NCC","D15.Mel","D22.Mel","D15.NCC","D22.NCC","D22.Mel","D15.NCC","D22.NCC","D22.Mel","D30.Mel","D15.NCC","D22.NCC","D30.NCC","D30.Mel")
+  merged.regulons.NCC.Mels.temp$Path <- c("T1P1","T1P1","T1P1","T1P2","T1P2","T1P2","T2P1","T2P1","T2P1","T2P1","T2P2","T2P2","T2P2","T2P2")
+  merged.regulons.NCC.Mels.temp$Ident <- c("S2 NCC1", "S2 NCC2", "S3 NCC2", "S2 NCC1", "S3 NCC1", "S3 NCC2", "S2 NCC1", "S3 NCC1", "S3 NCC3", "S4 NCC3", "S2 NCC1", "S3 NCC1", "S4 NCC1", "S4 NCC3")
+  ggplot(merged.regulons.NCC.Mels.temp, aes(x=factor(Step, levels=c("D15.NCC", "D15.Mel", "D22.NCC", "D22.Mel", "D30.NCC", "D30.Mel")), y=Average, group=Path)) +
+    geom_line(aes(color=Path), size = .5)+ geom_point(aes(color=Ident), size = 1) + scale_color_manual(values=c(indir_D15_subtype_cols, indir_D22_subtype_cols, indir_D30_subtype_cols[c(1,3)], paths)) + labs(x = "Step")+ylim(0,.82)+theme_classic()+NoLegend()
+  ggsave(paste0(outputDir, "/TF.Average.Module",i,".pdf"), width = 2, height = 2, dpi = 320, limitsize = FALSE)
+}
+
+merged.regulons.NCC.Mel.Paths <- as.data.frame(merged.regulons.NCC.Mel.Paths)
+merged.regulons.NCC.Mel.Paths$Step <- c("D15.NCC","D15.Mel","D22.Mel","D15.NCC","D22.NCC","D22.Mel","D15.NCC","D22.NCC","D22.Mel","D30.Mel","D15.NCC","D22.NCC","D30.NCC","D30.Mel")
+merged.regulons.NCC.Mel.Paths$Path <- c("T1P1","T1P1","T1P1","T1P2","T1P2","T1P2","T2P1","T2P1","T2P1","T2P1","T2P2","T2P2","T2P2","T2P2")
+merged.regulons.NCC.Mel.Paths$Ident <- c("S2 NCC1", "S2 NCC2", "S3 NCC2", "S2 NCC1", "S3 NCC1", "S3 NCC2", "S2 NCC1", "S3 NCC1", "S3 NCC3", "S4 NCC3", "S2 NCC1", "S3 NCC1", "S4 NCC1", "S4 NCC3")
+merged.regulons.NCC.Mel.Paths.melted <- melt(merged.regulons.NCC.Mel.Paths)
+
+for(x in 1:length(Regulon.grouping.list)){
+  merged.regulons.NCC.Mel.Paths.melted.sub <- merged.regulons.NCC.Mel.Paths.melted[which(merged.regulons.NCC.Mel.Paths.melted$variable %in% Regulon.grouping.list[[x]]),]
+  merged.regulons.NCC.Mel.Paths.melted.sub$paired <- NA
+  for(i in 1:length(unique(merged.regulons.NCC.Mel.Paths.melted.sub$variable))){
+    merged.regulons.NCC.Mel.Paths.melted.sub$paired[which(merged.regulons.NCC.Mel.Paths.melted.sub$variable == unique(merged.regulons.NCC.Mel.Paths.melted.sub$variable)[i] & merged.regulons.NCC.Mel.Paths.melted.sub$Path == "T1P1")] <-  
+      paste0(unique(merged.regulons.NCC.Mel.Paths.melted.sub$variable)[i], "T1P1")
+    merged.regulons.NCC.Mel.Paths.melted.sub$paired[which(merged.regulons.NCC.Mel.Paths.melted.sub$variable == unique(merged.regulons.NCC.Mel.Paths.melted.sub$variable)[i] & merged.regulons.NCC.Mel.Paths.melted.sub$Path == "T1P2")] <-
+      paste0(unique(merged.regulons.NCC.Mel.Paths.melted.sub$variable)[i], "T1P2")
+    merged.regulons.NCC.Mel.Paths.melted.sub$paired[which(merged.regulons.NCC.Mel.Paths.melted.sub$variable == unique(merged.regulons.NCC.Mel.Paths.melted.sub$variable)[i] & merged.regulons.NCC.Mel.Paths.melted.sub$Path == "T2P1")] <-
+      paste0(unique(merged.regulons.NCC.Mel.Paths.melted.sub$variable)[i], "T2P1")
+    merged.regulons.NCC.Mel.Paths.melted.sub$paired[which(merged.regulons.NCC.Mel.Paths.melted.sub$variable == unique(merged.regulons.NCC.Mel.Paths.melted.sub$variable)[i] & merged.regulons.NCC.Mel.Paths.melted.sub$Path == "T2P2")] <-
+      paste0(unique(merged.regulons.NCC.Mel.Paths.melted.sub$variable)[i], "T2P2")
+}
+  ggplot(merged.regulons.NCC.Mel.Paths.melted.sub, aes(x=factor(Step, levels=c("D15.NCC", "D15.Mel", "D22.NCC", "D22.Mel", "D30.NCC", "D30.Mel")), y=value)) +
+  geom_line(aes(group=paired, color = Path),size = .25, alpha = .2)+ labs(x = "Step")+ylim(0,.82)+theme_classic()+ scale_color_manual(values=paths)+NoLegend()
+  ggsave(paste0(outputDir, "/TF.Individal.Module",x,".pdf"), width = 2, height = 2, dpi = 320, limitsize = FALSE)
+}
+```
+
+## Figures 2F and S3A | TF activity modules
+
+```{r Figures 2F and S3A}
+#set up TF activity matrix of only the uncommitted and melanogenic clusters
+datasets <- c("indir_D15_cr", "indir_D22_cr", "indir_D30_cr")
+dataset.groupings <- c(27,29,27)
+merged.regulons <- data.frame()
+for(i in 1:length(datasets)){
+  setwd(dir = paste0("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/SCENIC/SCENIC Datasets/", datasets[i], "/"))
+  scenicOptions <- readRDS(paste0("int/", datasets[i], ".scenicOptions.RDS"))
+  cellInfo <- readRDS(paste0("int/", datasets[i], ".cellInfo.Rds"))
+  tSNE_scenic <- readRDS(tsneFileName(scenicOptions))
+  aucell_regulonAUC <- loadInt(scenicOptions, "aucell_regulonAUC")
+  aucell_regulonAUC <- aucell_regulonAUC[onlyNonDuplicatedExtended(rownames(aucell_regulonAUC)),]
+  regulonActivity_byGrouping <- sapply(split(rownames(cellInfo), cellInfo[,dataset.groupings[i]]),
+                                      function(cells) rowMeans(getAUC(aucell_regulonAUC)[,cells]))
+  rownames(regulonActivity_byGrouping) <- sub(" .*", "", rownames(regulonActivity_byGrouping))
+  merged.regulons <- merge(merged.regulons, regulonActivity_byGrouping, by = 0, all = TRUE)
+  rownames(merged.regulons) <- merged.regulons$Row.names
+  merged.regulons <- merged.regulons[,-1]
+}
+merged.regulons <- merged.regulons[,-7]
+
+Regulon.grouping.list <- vector(mode = "list", length = 0)
+Regulon.grouping.list$Module1 <- rownames(subset(merged.regulons, subset = rowSums(merged.regulons) > 0 & merged.regulons[,2] > merged.regulons[,1] & merged.regulons[,4] > merged.regulons[,3] & merged.regulons[,4] > merged.regulons[,2] & merged.regulons[,4] > merged.regulons[,5] & merged.regulons[,4] > merged.regulons[,7] & merged.regulons[,4] - merged.regulons[,5] > .05))
+Regulon.grouping.list$Module2 <- rownames(subset(merged.regulons, subset = rowSums(merged.regulons[,1:5]) > 0 & is.na(merged.regulons[,6]) & merged.regulons[,2] > merged.regulons[,1] & merged.regulons[,4] > merged.regulons[,3] & merged.regulons[,4] > merged.regulons[,2] & merged.regulons[,4] > merged.regulons[,5] & merged.regulons[,4] - merged.regulons[,5] > .05))
+Regulon.grouping.list$Module3 <- rownames(subset(merged.regulons, subset = rowSums(merged.regulons[,3:5]) > 0 & is.na(merged.regulons[,1]) & is.na(merged.regulons[,6]) & merged.regulons[,4] > merged.regulons[,3] & merged.regulons[,4] > merged.regulons[,5] & merged.regulons[,4] - merged.regulons[,5] > .05))
+Regulon.grouping.list$Module4 <- rownames(subset(merged.regulons, subset = rowSums(merged.regulons[,3:7]) > 0 & is.na(merged.regulons[,1]) & merged.regulons[,4] > merged.regulons[,3] & merged.regulons[,4] > merged.regulons[,5] & merged.regulons[,5] > merged.regulons[,7] & merged.regulons[,4] - merged.regulons[,5] > .05))
+Regulon.grouping.list$Module5 <- rownames(subset(merged.regulons, subset = rowSums(merged.regulons) > 0 & merged.regulons[,5] > merged.regulons[,4] & merged.regulons[,7] > merged.regulons[,4] & merged.regulons[,7] - merged.regulons[,4] > .05))
+Regulon.grouping.list$Module6 <- rownames(subset(merged.regulons, subset = rowSums(merged.regulons[,3:7]) > 0 & is.na(merged.regulons[,1]) & merged.regulons[,5] > merged.regulons[,4] & merged.regulons[,5] > merged.regulons[,3] & merged.regulons[,7] > merged.regulons[,4] & merged.regulons[,7] - merged.regulons[,4] > .05))
+Regulon.grouping.list$Module7 <- rownames(subset(merged.regulons, subset = rowSums(merged.regulons[,6:7]) > 0 & is.na(merged.regulons[,1]) & is.na(merged.regulons[,3]) & merged.regulons[,7] > merged.regulons[,6] & merged.regulons[,7] - merged.regulons[,6] > .05))
+Regulon.grouping.list$Module8 <- rownames(subset(merged.regulons, subset = rowSums(merged.regulons[,c(1:2,6:7)]) > 0 & is.na(merged.regulons[,3]) & merged.regulons[,7] > merged.regulons[,6] & merged.regulons[,7] - merged.regulons[,6] > .05 & merged.regulons[,1] - merged.regulons[,2] > -.05))
+
+merged.regulons[is.na(merged.regulons)] <- 0
+merged.regulons.NCC.Mel.Paths <- merged.regulons[,c(1,2,4,1,3,4,1,3,5,7,1,3,6,7)]
+merged.regulons_grouped <- merged.regulons.NCC.Mel.Paths[match(unlist(Regulon.grouping.list), rownames(merged.regulons.NCC.Mel.Paths)),]
+rownames(merged.regulons_grouped) <- gsub("_extended", "*", rownames(merged.regulons_grouped))
+colnames(merged.regulons_grouped) <- c("1S2 NCC1", "1S2 NCC2", "1S3 NCC2", "2S2 NCC1", "2S3 NCC1", "2S3 NCC2", "3S2 NCC1", "3S3 NCC1", "3S3 NCC3", "3S4 NCC3", "4S2 NCC1", "4S3 NCC1", "4S4 NCC1", "4S4 NCC3")
+Heatmap(merged.regulons_grouped, name="Regulon activity", cluster_rows = F, cluster_columns = F, col = colorRamp2(c(0,.81), c("white", "red")))
+ht <- Heatmap(merged.regulons_grouped, name="Regulon activity", cluster_rows = F, cluster_columns = F, col = colorRamp2(c(0,.81), c("white", "red")))
+pdf("/Users/fattahilab/Desktop/Manuscript Figures/TF.activity.modules.heatmap.pdf", width=6, height=16)
+draw(ht)
+dev.off()
+```
+
+## Figure 2G | Ligand-receptor module line plots
+
+```{r Figure 2G}
+signaling.by.LR.NCC.Mel.Paths.log <- t(signaling.by.LR.NCC.Mel.Paths.log)
+for(i in 1:length(LigRecPair.grouping.list)){
+  signaling.by.LR.NCC.Mels.sub <- signaling.by.LR.NCC.Mel.Paths.log[,colnames(signaling.by.LR.NCC.Mel.Paths.log) %in% LigRecPair.grouping.list[[i]]]
+  signaling.by.LR.NCC.Mels.temp <- as.data.frame(signaling.by.LR.NCC.Mels.sub)
+  signaling.by.LR.NCC.Mels.temp$Average <- rowMeans(signaling.by.LR.NCC.Mels.temp)
+  signaling.by.LR.NCC.Mels.temp$Step <- c("D15.NCC","D15.Mel","D22.Mel","D15.NCC","D22.NCC","D22.Mel","D15.NCC","D22.NCC","D22.Mel","D30.Mel","D15.NCC","D22.NCC","D30.NCC","D30.Mel")
+  signaling.by.LR.NCC.Mels.temp$Path <- c("T1P1","T1P1","T1P1","T1P2","T1P2","T1P2","T2P1","T2P1","T2P1","T2P1","T2P2","T2P2","T2P2","T2P2")
+  signaling.by.LR.NCC.Mels.temp$Ident <- c("S2 NCC1", "S2 NCC2", "S3 NCC2", "S2 NCC1", "S3 NCC1", "S3 NCC2", "S2 NCC1", "S3 NCC1", "S3 NCC3", "S4 NCC3", "S2 NCC1", "S3 NCC1", "S4 NCC1", "S4 NCC3")
+  ggplot(signaling.by.LR.NCC.Mels.temp, aes(x=factor(Step, levels=c("D15.NCC", "D15.Mel", "D22.NCC", "D22.Mel", "D30.NCC", "D30.Mel")), y=Average, group=Path)) +
+    geom_line(aes(color=Path), size = .5)+ geom_point(aes(color=Ident), size = 1) + scale_color_manual(values=c(indir_D15_subtype_cols, indir_D22_subtype_cols, indir_D30_subtype_cols[c(1,3)], paths)) + labs(x = "Step")+ylim(0,5.5)+theme_classic()+NoLegend()
+  ggsave(paste0(outputDir, "/LRP.Average.Module",i,".pdf"), width = 2, height = 2, dpi = 320, limitsize = FALSE)
+}
+
+signaling.by.LR.NCC.Mel.Paths <- as.data.frame(signaling.by.LR.NCC.Mel.Paths.log)
+signaling.by.LR.NCC.Mel.Paths$Step <- c("D15.NCC","D15.Mel","D22.Mel","D15.NCC","D22.NCC","D22.Mel","D15.NCC","D22.NCC","D22.Mel","D30.Mel","D15.NCC","D22.NCC","D30.NCC","D30.Mel")
+signaling.by.LR.NCC.Mel.Paths$Path <- c("T1P1","T1P1","T1P1","T1P2","T1P2","T1P2","T2P1","T2P1","T2P1","T2P1","T2P2","T2P2","T2P2","T2P2")
+signaling.by.LR.NCC.Mel.Paths$Ident <- c("S2 NCC1", "S2 NCC2", "S3 NCC2", "S2 NCC1", "S3 NCC1", "S3 NCC2", "S2 NCC1", "S3 NCC1", "S3 NCC3", "S4 NCC3", "S2 NCC1", "S3 NCC1", "S4 NCC1", "S4 NCC3")
+signaling.by.LR.NCC.Mel.Paths.melted <- melt(signaling.by.LR.NCC.Mel.Paths)
+
+for(x in 1:length(LigRecPair.grouping.list)){
+  signaling.by.LR.NCC.Mel.Paths.melted.sub <- signaling.by.LR.NCC.Mel.Paths.melted[which(signaling.by.LR.NCC.Mel.Paths.melted$variable %in% LigRecPair.grouping.list[[x]]),]
+  signaling.by.LR.NCC.Mel.Paths.melted.sub$paired <- NA
+  for(i in 1:length(unique(signaling.by.LR.NCC.Mel.Paths.melted.sub$variable))){
+    signaling.by.LR.NCC.Mel.Paths.melted.sub$paired[which(signaling.by.LR.NCC.Mel.Paths.melted.sub$variable == unique(signaling.by.LR.NCC.Mel.Paths.melted.sub$variable)[i] & signaling.by.LR.NCC.Mel.Paths.melted.sub$Path == "T1P1")] <-  
+      paste0(unique(signaling.by.LR.NCC.Mel.Paths.melted.sub$variable)[i], "T1P1")
+    signaling.by.LR.NCC.Mel.Paths.melted.sub$paired[which(signaling.by.LR.NCC.Mel.Paths.melted.sub$variable == unique(signaling.by.LR.NCC.Mel.Paths.melted.sub$variable)[i] & signaling.by.LR.NCC.Mel.Paths.melted.sub$Path == "T1P2")] <-
+      paste0(unique(signaling.by.LR.NCC.Mel.Paths.melted.sub$variable)[i], "T1P2")
+    signaling.by.LR.NCC.Mel.Paths.melted.sub$paired[which(signaling.by.LR.NCC.Mel.Paths.melted.sub$variable == unique(signaling.by.LR.NCC.Mel.Paths.melted.sub$variable)[i] & signaling.by.LR.NCC.Mel.Paths.melted.sub$Path == "T2P1")] <-
+      paste0(unique(signaling.by.LR.NCC.Mel.Paths.melted.sub$variable)[i], "T2P1")
+    signaling.by.LR.NCC.Mel.Paths.melted.sub$paired[which(signaling.by.LR.NCC.Mel.Paths.melted.sub$variable == unique(signaling.by.LR.NCC.Mel.Paths.melted.sub$variable)[i] & signaling.by.LR.NCC.Mel.Paths.melted.sub$Path == "T2P2")] <-
+      paste0(unique(signaling.by.LR.NCC.Mel.Paths.melted.sub$variable)[i], "T2P2")
+}
+  ggplot(signaling.by.LR.NCC.Mel.Paths.melted.sub, aes(x=factor(Step, levels=c("D15.NCC", "D15.Mel", "D22.NCC", "D22.Mel", "D30.NCC", "D30.Mel")), y=value)) +
+  geom_line(aes(group=paired, color = Path),size = .25, alpha = .2)+ labs(x = "Step")+ylim(0,5.5)+theme_classic()+ scale_color_manual(values=paths)+NoLegend()
+  ggsave(paste0(outputDir, "/LRP.Individal.Module",x,".pdf"), width = 2, height = 2, dpi = 320, limitsize = FALSE)
+}
+```
+
+## Figures 2H and S3B | Ligand-receptor activity modules
+
+Source label read `S2B`; the LRP module heatmap is **S3B** in the revised numbering.
+The unrelated chunk also labelled S2B in the source is the blended module score panel below.
+
+```{r Figures 2H and S3B}
+indir_D15_cr_cellchat <- readRDS("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/indir_D15_cr_cellchat.rds")
+indir_D22_cr_cellchat <- readRDS("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/indir_D22_cr_cellchat.rds")
+indir_D30_cr_cellchat <- readRDS("/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/indir_D30_cr_cellchat.rds")
+
+#Subset each subtypes incoming signaling
+indir_D15_cr_cellchat_df.net <- subsetCommunication(indir_D15_cr_cellchat)
+S2NCC1.incoming.signaling.by.LR <- indir_D15_cr_cellchat_df.net[indir_D15_cr_cellchat_df.net$target == "S2 NCC1",c(5,8)]
+S2NCC2.incoming.signaling.by.LR <- indir_D15_cr_cellchat_df.net[indir_D15_cr_cellchat_df.net$target == "S2 NCC2",c(5,8)]
+
+indir_D22_cr_cellchat_df.net <- subsetCommunication(indir_D22_cr_cellchat)
+S3NCC1.incoming.signaling.by.LR <- indir_D22_cr_cellchat_df.net[indir_D22_cr_cellchat_df.net$target == "S3 NCC1",c(5,8)]
+S3NCC2.incoming.signaling.by.LR <- indir_D22_cr_cellchat_df.net[indir_D22_cr_cellchat_df.net$target == "S3 NCC2",c(5,8)]
+S3NCC3.incoming.signaling.by.LR <- indir_D22_cr_cellchat_df.net[indir_D22_cr_cellchat_df.net$target == "S3 NCC3",c(5,8)]
+
+indir_D30_cr_cellchat_df.net <- subsetCommunication(indir_D30_cr_cellchat)
+S4NCC1.incoming.signaling.by.LR <- indir_D30_cr_cellchat_df.net[indir_D30_cr_cellchat_df.net$target == "S4 NCC1",c(5,8)]
+S4NCC2.incoming.signaling.by.LR <- indir_D30_cr_cellchat_df.net[indir_D30_cr_cellchat_df.net$target == "S4 NCC2",c(5,8)]
+S4NCC3.incoming.signaling.by.LR <- indir_D30_cr_cellchat_df.net[indir_D30_cr_cellchat_df.net$target == "S4 NCC3",c(5,8)]
+
+#for LRPs where the source was possible from two different cell types, average them
+signaling.by.LR.dfs <- c("S2NCC1.incoming.signaling.by.LR", "S2NCC2.incoming.signaling.by.LR", "S3NCC1.incoming.signaling.by.LR", "S3NCC2.incoming.signaling.by.LR", "S3NCC3.incoming.signaling.by.LR", "S4NCC1.incoming.signaling.by.LR", "S4NCC2.incoming.signaling.by.LR", "S4NCC3.incoming.signaling.by.LR")
+for(i in 1:length(signaling.by.LR.dfs)){
+  df <- get(signaling.by.LR.dfs[i])
+  interactions <- unique(df$interaction_name_2)
+   temp <- data.frame(matrix(ncol = 1, nrow = length(interactions)))
+   colnames(temp) <- gsub(".incoming.signaling.by.LR", "", signaling.by.LR.dfs[i])
+   rownames(temp) <- interactions
+   for(z in 1:length(interactions)){
+    temp[z,1] <- sum(subset(df, subset =  interaction_name_2 == interactions[z])[,1])
+   }
+   assign(paste(signaling.by.LR.dfs[i]), temp)
+}
+
+#merge all together in one dataframe
+signaling.by.LR <- merge(S2NCC1.incoming.signaling.by.LR, S2NCC2.incoming.signaling.by.LR, by = 0, all = T)
+rownames(signaling.by.LR) <- signaling.by.LR$Row.names
+signaling.by.LR <- signaling.by.LR[,-1]
+for(i in 3:length(signaling.by.LR.dfs)){
+  df <- get(signaling.by.LR.dfs[i])
+  signaling.by.LR <- merge(signaling.by.LR, df, by = 0, all = T)
+  rownames(signaling.by.LR) <- signaling.by.LR$Row.names
+  signaling.by.LR <- signaling.by.LR[,-1]
+}
+signaling.by.LR[is.na(signaling.by.LR)] <- 0
+signaling.by.LR <- signaling.by.LR[,-7]
+signaling.by.LR <- as.data.frame(signaling.by.LR)
+signaling.by.LR.NCC.Mel.Paths <- signaling.by.LR[,c(1,2,4,1,3,4,1,3,5,7,1,3,6,7)]
+
+#transform data for module identification and plotting
+signaling.by.LR.NCC.Mel.Paths.log <- log10((signaling.by.LR.NCC.Mel.Paths*1000000))
+signaling.by.LR.NCC.Mel.Paths.log[signaling.by.LR.NCC.Mel.Paths.log == "-Inf"] <- 0
+
+signaling.by.LR.log <- log10(signaling.by.LR*1000000)
+signaling.by.LR.log[signaling.by.LR.log == "-Inf"] <- 0
+signaling.by.LR.log <- signaling.by.LR.log[-which(rowSums(signaling.by.LR.log) == 0),]
+
+LigRecPair.grouping.list <- vector(mode = "list", length = 0)
+LigRecPair.grouping.list$Module1 <- rownames(subset(signaling.by.LR.log, subset = signaling.by.LR.log[,1] > 0 & signaling.by.LR.log[,4] > 0 & signaling.by.LR.log[,4] - signaling.by.LR.log[,5] > .7))
+LigRecPair.grouping.list$Module2 <- rownames(subset(signaling.by.LR.log, subset = signaling.by.LR.log[,3] > 0 & signaling.by.LR.log[,1] == 0 & signaling.by.LR.log[,4] > 0 & signaling.by.LR.log[,4] - signaling.by.LR.log[,5] > .7))
+LigRecPair.grouping.list$Module3 <- rownames(subset(signaling.by.LR.log, subset = signaling.by.LR.log[,1] == 0 & signaling.by.LR.log[,3] == 0 & signaling.by.LR.log[,4] > 0 & signaling.by.LR.log[,4] - signaling.by.LR.log[,5] > .7))
+LigRecPair.grouping.list$Module4 <- rownames(subset(signaling.by.LR.log, subset = signaling.by.LR.log[,1] > 0 & signaling.by.LR.log[,5] > 0 & signaling.by.LR.log[,7] > 0 & signaling.by.LR.log[,5] - signaling.by.LR.log[,4] > .7 & signaling.by.LR.log[,7] - signaling.by.LR.log[,4] > .7))
+LigRecPair.grouping.list$Module5 <- rownames(subset(signaling.by.LR.log, subset = signaling.by.LR.log[,3] > 0 & signaling.by.LR.log[,1] == 0 & signaling.by.LR.log[,5] > 0 & signaling.by.LR.log[,7] > 0 & signaling.by.LR.log[,5] - signaling.by.LR.log[,4] > .7 & signaling.by.LR.log[,7] - signaling.by.LR.log[,4] > .7))
+LigRecPair.grouping.list$Module6 <- rownames(subset(signaling.by.LR.log, subset = signaling.by.LR.log[,1] == 0 & signaling.by.LR.log[,3] == 0 & signaling.by.LR.log[,5] > 0 & signaling.by.LR.log[,7] > 0 & signaling.by.LR.log[,5] - signaling.by.LR.log[,4] > .7 & signaling.by.LR.log[,7] - signaling.by.LR.log[,4] > .7))
+
+signaling.by.LR_grouped <- signaling.by.LR.NCC.Mel.Paths.log[match(unlist(LigRecPair.grouping.list), rownames(signaling.by.LR.NCC.Mel.Paths.log)),]
+colnames(signaling.by.LR_grouped) <- c("1S2 NCC1", "1S2 NCC2", "1S3 NCC2", "2S2 NCC1", "2S3 NCC1", "2S3 NCC2", "3S2 NCC1", "3S3 NCC1", "3S3 NCC3", "3S4 NCC3", "4S2 NCC1", "4S3 NCC1", "4S4 NCC3", "4S4 NCC3")
+Heatmap(signaling.by.LR_grouped, name="log(Signaling Probability)", cluster_rows = F, cluster_columns = F, col = colorRamp2(c(0, max(signaling.by.LR_grouped)), c("white", "dodgerblue4")))
+ht <- Heatmap(signaling.by.LR_grouped, name="log(Signaling Probability)", cluster_rows = F, cluster_columns = F, col = colorRamp2(c(0, max(signaling.by.LR_grouped)), c("white", "dodgerblue4")))
+pdf("/Users/fattahilab/Desktop/Manuscript Figures/LRP.activity.modules.heatmap.pdf", width=8, height=10)
+draw(ht)
+dev.off()
+```
+
+## Figure 2I | Trajectory-enriched TFs and receptors
+
+```{r Figure 2I}
+DefaultAssay(indir_D15_cr) <- "RNA"
+DefaultAssay(indir_D22_cr) <- "RNA"
+DefaultAssay(indir_D30_cr) <- "RNA"
+NCC.progression <- merge(indir_D15_cr, c(indir_D22_cr, indir_D30_cr))
+NCC.progression <- NormalizeData(NCC.progression)
+NCC.progression@meta.data$Subtype.grouped <- factor(x = Idents(NCC.progression), levels = c("S2 NCC1", "S3 NCC1", "S4 NCC1", "S3 NCC3", "S4 NCC3", "S2 NCC2", "S3 NCC2", "S4 NCC2"))
+DotPlot(NCC.progression, features = c("BHLHE40", "HES7", "ZNF467","EPHA5", "EPHB2", "BMPR1A", "ACVR1B", "RELB", "EPHB3", "EPHB4", "BMPR1B", "ACVR2B", "PLXNA1", "PLXNA2", "CD44"), assay = "alra", group.by = "Subtype.grouped", scale = T, idents = c("S2 NCC2", "S3 NCC2", "S3 NCC3", "S4 NCC3")) + theme(axis.text.x = element_text(angle = 90, vjust = .5, hjust = 1, size = 18), axis.text.y = element_text(size = 18), axis.title.y = element_blank(), axis.title.x = element_blank(), legend.text = element_text(size = 12), title = element_text(size = 12), legend.position = "top")+ scale_color_gradientn(colours = rev(brewer.pal(10, "Spectral")))
+ggsave(paste0(outputDir, "/NCC_trajectory_specific_genes.pdf"), width = 5, height = 3, dpi = 320)
+```
+
+## Figure 2K | Mica et al. stage 2 projection
+
+```{r Figure 2K}
+swne.projection(indir_D22_cr.shared, dir_D15_cr.shared, genes.embed = c("MITF", "SOX10"), reference.group.by="Subtype", query.group.by="Subtype", reference.colors = indir_D22_subtype_cols, query.colors = dir_D15_subtype_cols)
+```
+
+## Figure S2A | Monocle pseudotime, stages 2-4
+
+```{r Figure S2A}
+outputDir <- "/Users/fattahilab/Desktop/Manuscript Figures"
+indir_D15_cr.cds <- readRDS(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/indir_D15_cr_monocle3.RDS")
+indir_D22_cr.cds <- readRDS(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/indir_D22_cr_monocle3.RDS")
+indir_D30_cr.cds <- readRDS(file = "/sadra/fattahilab/ryan/Data/Melanocyte_Timecourse/data/10x_full/indir_D30_cr_monocle3.RDS")
+
+datasets <- c("indir_D15_cr.cds", "indir_D22_cr.cds", "indir_D30_cr.cds")
+for(i in 1:length(datasets)){
+  cds <- get(datasets[i])
+  plot_cells(cds, color_cells_by = "pseudotime",cell_size = 2, label_branch_points = F, label_roots = T, label_cell_groups = F, label_leaves = T, trajectory_graph_color = "black", trajectory_graph_segment_size = 1.5)+theme_void()+NoLegend()
+  ggsave(paste0(outputDir, "/", datasets[i], "_pseudotime_monolce3.pdf"), width = 4, height = 4, dpi = 320)
+}
+```
+
+## Figure S2B | Blended S3 NCC2 / S3 NCC3 module scores
+
+```{r Figure S2B}
+indir_D15_cr <- cluster.signature.scoring(query = indir_D15_cr, reference = indir_D22_cr, query.assay = "alra", reference.grouping = "Subtype", query.grouping = "Subtype")
+indir_D22_cr <- cluster.signature.scoring(query = indir_D22_cr, reference = indir_D22_cr, query.assay = "alra", reference.grouping = "Subtype", query.grouping = "Subtype")
+indir_D30_cr <- cluster.signature.scoring(query = indir_D30_cr, reference = indir_D22_cr, query.assay = "alra", reference.grouping = "Subtype", query.grouping = "Subtype")
+
+FeaturePlot(indir_D22_cr, features = c("S3_NCC2", "S3_NCC3"), blend = TRUE, blend.threshold = 1, order = TRUE, cols = c("grey90", indir_D22_subtype_cols[2], indir_D22_subtype_cols[3]), pt.size = 3)
+ggsave(paste0(outputDir, "/T2D22.S3NCC3_4.score.blend.jpeg"), width = 25, height = 5, dpi = 320)
+FeaturePlot(indir_D15_cr, features = c("S3_NCC2", "S3_NCC3"), blend = TRUE, blend.threshold = 1, order = TRUE, cols = c("grey90", indir_D22_subtype_cols[2], indir_D22_subtype_cols[3]), pt.size =3)
+ggsave(paste0(outputDir, "/T2D15.S3NCC3_4.score.blend.jpeg"), width = 25, height = 5, dpi = 320)
+FeaturePlot(indir_D30_cr, features = c("S3_NCC2", "S3_NCC3"), blend = TRUE, blend.threshold = 1, order = TRUE, cols = c("grey90", indir_D22_subtype_cols[2], indir_D22_subtype_cols[3]), pt.size = 3)
+ggsave(paste0(outputDir, "/T2D30.S3NCC3_4.score.blend.jpeg"), width = 25, height = 5, dpi = 320)
+```
+

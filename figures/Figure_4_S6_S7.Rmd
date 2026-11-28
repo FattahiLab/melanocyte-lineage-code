@@ -1,0 +1,37 @@
+---
+title: "Figure 4, S6 and S7 | Mouse embryo lineage tracing and CD44 distribution"
+author: "Ryan Samuel"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+No analysis code sits in this repository for these figures. Recording provenance here
+so the gap is explicit rather than silent.
+
+## Image acquisition and cell calling
+
+Tissue section tile scans were analyzed in FIJI. Maximum intensity projections were
+created, MITF+ cells were marked with the ROI Manager, and each cell was scored for
+CD44 status and for skin versus non-skin location. See the Methods section
+"Mouse Tissue quantifications".
+
+## Source data
+
+- **Supplementary Table 4** holds the normalized dorsoventral position of every MITF+
+  cell scored in E12.5 sections (Figure 4G, Figure S7B).
+- **Supplementary Table 5** holds MITF+ counts and CD44 status by anatomical segment
+  (Figure 4H).
+
+## Statistics
+
+Statistical testing for Figures 4G, 4H and S7B was carried out in GraphPad Prism, not
+in R. Figure 4G uses a nested t test with Satterthwaite's method, cells nested within
+embryo. Figure S7B uses multiple Mann-Whitney tests with a two-stage step-up false
+discovery rate correction (Benjamini, Krieger and Yekutieli) at Q = 1%.
+
+Figures 4A-4F, S6A-S6B and S7A are schematics and representative immunofluorescence
+images with no associated analysis code.
+
